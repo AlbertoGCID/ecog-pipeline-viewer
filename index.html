@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Visor del pipeline</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<a class="skip" href="#main">Saltar al contenido</a>
+<header class="top">
+  <div class="top-text">
+    <h1 id="title">Visor del pipeline</h1>
+    <p class="sub" id="subtitle"></p>
+  </div>
+  <div class="top-actions">
+    <div id="lang-switch" class="lang-switch" role="group" aria-label="Idioma" translate="no"></div>
+    <button id="search-btn" class="btn" type="button" aria-haspopup="dialog" title="Buscar paso, función o archivo (Ctrl+K)">
+      <svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16"><circle cx="7" cy="7" r="5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M11 11l4 4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+      Buscar <kbd>Ctrl K</kbd>
+    </button>
+    <button id="routes-btn" class="btn" type="button" aria-expanded="false" aria-controls="routes-menu">Recorridos guiados ▾</button>
+    <button id="debug-btn" class="btn" type="button" hidden>Depuración</button>
+    <button id="theme-btn" class="btn btn-icon" type="button" title="Cambiar tema" aria-label="Cambiar tema claro u oscuro">◐</button>
+  </div>
+  <div id="routes-menu" class="routes-menu" hidden></div>
+</header>
+
+<nav id="crumbs" class="crumbs" aria-label="Dónde estás"></nav>
+<div id="routebar" class="routebar" hidden></div>
+
+<main id="main">
+  <section id="map" class="map" aria-label="Diagrama del pipeline"></section>
+  <section id="integrity" class="integrity" hidden></section>
+  <section id="detail" class="detail" hidden aria-live="polite"></section>
+  <section id="debug-view" class="debug" hidden></section>
+</main>
+
+<footer class="foot" id="foot"></footer>
+
+<div id="search" class="search-backdrop" hidden>
+  <div class="search-box" role="dialog" aria-modal="true" aria-label="Buscar">
+    <input id="search-input" type="search" autocomplete="off" spellcheck="false" placeholder="Paso, función, archivo o idea (p. ej. «zscore», «fit_zscore», «campaign.py», «fuga»)" aria-controls="search-results">
+    <ul id="search-results" role="listbox"></ul>
+    <p class="search-hint"><kbd>↑</kbd><kbd>↓</kbd> moverse · <kbd>Enter</kbd> abrir · <kbd>Esc</kbd> cerrar</p>
+  </div>
+</div>
+<div id="tooltip" class="tooltip" role="tooltip" hidden></div>
+<div id="toast" class="toast" role="status"></div>
+<pre id="selftest-result" hidden></pre>
+<script src="data.js"></script>
+<script src="i18n.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

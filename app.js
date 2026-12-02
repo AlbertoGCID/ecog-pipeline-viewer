@@ -1,0 +1,2600 @@
+/* Visor forense del pipeline. Sin dependencias externas: funciona abriendo index.html desde disco.
+   Portada: diagrama de los cinco bloques. Un bloque se despliega en caminos y pasos; un paso muestra
+   su auditoría (micro-trazas reales y comprobaciones recalculadas), el fragmento esencial de su
+   función, sus dependencias directas, su evidencia y, si las tiene, sus referencias. */
+(function () {
+  "use strict";
+  const D = window.VIEWER_DATA;
+  if (!D || !D.meta) {
+    document.body.innerHTML = "<p style='padding:2rem'>Falta <code>data.js</code>: ejecuta <code>build_viewer_data.py</code>.</p>";
+    return;
+  }
+  const META = D.meta, SH = D.shared || {};
+  const $ = (s, r = document) => r.querySelector(s);
+  const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
+  const blockOf = Object.fromEntries(D.blocks.map((b) => [b.id, b]));
+  const ORDER = D.blocks.flatMap((b) => b.paths.flatMap((p) => p.steps));
+  const KIND = { caller: "Lo llama", delegate: "Delega en", config: "Configuración", input: "Recibe de una etapa anterior", output: "Produce" };
+  const state = { block: null, step: null, route: null, ri: 0, debug: false };
+  const mounted = []; // charts to redraw on resize
+  const SVGNS = "http://www.w3.org/2000/svg";
+
+  // ------------------------------------------------------------------ helpers
+  const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const md = (s) => esc(s).replace(/`([^`]+)`/g, "<code>$1</code>");
+  function h(tag, attrs = {}, html = "") {
+    const e = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs)) {
+      if (k === "on") for (const [ev, fn] of Object.entries(v)) e.addEventListener(ev, fn);
+      else if (v !== null && v !== undefined && v !== false) e.setAttribute(k, v === true ? "" : v);
+    }
+    if (html) e.innerHTML = html;
+    return e;
+  }
+  function s(tag, attrs = {}, text) {
+    const e = document.createElementNS(SVGNS, tag);
+    for (const [k, v] of Object.entries(attrs)) {
+      if (k === "on") for (const [ev, fn] of Object.entries(v)) e.addEventListener(ev, fn);
+      else if (v !== null && v !== undefined && v !== false) e.setAttribute(k, v);
+    }
+    if (text !== undefined) e.textContent = text;
+    return e;
+  }
+  const add = (parent, ...kids) => { kids.flat().forEach((k) => k && parent.appendChild(k)); return parent; };
+  const norm = (t) => String(t).normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
+  const CJK_CH = /[\u2e80-\u9fff\uf900-\ufaff\uff00-\uffef]/;
+  const vlen = (t) => { let n = 0; for (const ch of t) n += CJK_CH.test(ch) ? 1.9 : 1; return n; };
+  function clip(text, n) { // translate first, then cut to the visual width (a CJK character counts ~2 Latin ones)
+    const t = trString(text);
+    if (HARVEST || vlen(t) <= n) return t;
+    let out = "";
+    for (const ch of t) { if (vlen(out + ch) > n - 1) break; out += ch; }
+    return out + "…";
+  }
+  function wrap(text, max, lines = 2) {
+    text = trString(text);
+    if (HARVEST) return [String(text)];
+    const pieces = []; // [text, space before]; every CJK character can start a line, closing punctuation never does
+    String(text).split(/[ \t\n]+/).filter(Boolean).forEach((w) => {
+      (w.match(/[\u2e80-\u9fff\uf900-\ufaff\uff00-\uffef]|[^\u2e80-\u9fff\uf900-\ufaff\uff00-\uffef]+/g) || [w]).forEach((pc, k) => {
+        if (k && pieces.length && /^[、。，．：；！？）」』】》・,.:;!?)\]]/.test(pc)) pieces[pieces.length - 1][0] += pc;
+        else if (k && pieces.length && /[（「『【《(\[]$/.test(pieces[pieces.length - 1][0])) pieces[pieces.length - 1][0] += pc;
+        else pieces.push([pc, k === 0]);
+      });
+    });
+    const out = [];
+    let cur = "";
+    for (const [pc, sp] of pieces) {
+      const cand = cur ? cur + (sp ? " " : "") + pc : pc;
+      if (!cur || vlen(cand) <= max) cur = cand;
+      else { out.push(cur); cur = pc; }
+    }
+    if (cur) out.push(cur);
+    if (out.length > lines) { out.length = lines; out[lines - 1] = out[lines - 1].replace(/.{0,2}$/, "…"); }
+    return out;
+  }
+  function toast(msg) {
+    const t = $("#toast");
+    t.textContent = msg;
+    t.classList.add("show");
+    clearTimeout(toast.timer);
+    toast.timer = setTimeout(() => t.classList.remove("show"), 2200);
+  }
+  function copy(text, what) {
+    const done = () => toast(`Copiado: ${what || text}`);
+    const fallback = () => {
+      const ta = h("textarea", { readonly: true, style: "position:fixed;top:-1000px;opacity:0" });
+      ta.value = text;
+      document.body.appendChild(ta);
+      ta.select();
+      let ok = false;
+      try { ok = document.execCommand("copy"); } catch (e) { ok = false; }
+      ta.remove();
+      if (ok) done(); else window.prompt("Copia con Ctrl+C:", text);
+    };
+    if (navigator.clipboard && window.isSecureContext !== false) navigator.clipboard.writeText(text).then(done, fallback);
+    else fallback();
+  }
+  const btn = (label, onclick, cls = "btn btn-small", attrs = {}) => h("button", { class: cls, type: "button", ...attrs, on: { click: onclick } }, label);
+  function more(title, kids, open = false, cls = "more") {
+    const d = h("details", { class: cls, open });
+    d.appendChild(h("summary", {}, title));
+    add(d, add(h("div", { class: "inner" }), kids));
+    return d;
+  }
+  function table(head, rows, fmt = md) {
+    const t = h("table");
+    t.innerHTML = "<thead><tr>" + head.map((c) => `<th>${esc(c)}</th>`).join("") + "</tr></thead><tbody>" +
+      rows.map((r) => "<tr>" + r.map((c) => `<td>${fmt(c)}</td>`).join("") + "</tr>").join("") + "</tbody>";
+    return add(h("div", { class: "table-wrap" }), t);
+  }
+  const shortHash = (x) => (x ? String(x).slice(0, 12) : "—");
+
+  // ------------------------------------------------------------------ languages (Spanish is the source; en / ja / zh catalogues)
+  // Every visible text is written in Spanish. A text unit (a text node, or an element whose children are text and inline
+  // elements) becomes a key: inline elements, identifiers, file names, numbers and the titles of blocks, paths, steps and
+  // routes become {N} placeholders. The key is looked up in the catalogue of the reading language (interface strings from
+  // i18n.js, curated content and checks from data.js) and the placeholders are filled back with the original values, so
+  // code, raw values and literal log lines are never rewritten. <pre>, <code> and translate="no" are never touched.
+  const LANGS = [["es", "ES"], ["en", "EN"], ["ja", "日本語"], ["zh", "中文"]];
+  const LOCALE = { es: "es-ES", en: "en-US", ja: "ja-JP", zh: "zh-CN" };
+  const LANG_LABEL = { es: "Idioma", en: "Language", ja: "言語", zh: "语言" };
+  const I18N = window.VIEWER_I18N || {};
+  const CAT = {};
+  for (const [l] of LANGS) if (l !== "es") CAT[l] = new Map(Object.entries(Object.assign({}, (I18N.ui || {})[l] || {}, ((D.i18n || {})[l]) || {})));
+  let LANG = "es";
+  const HARVEST = /[?&]harvest\b/.test(location.search) ? new Map() : null;
+  const TOK_RX = new RegExp((D.i18n || {}).token_rx || I18N.token_rx || "(?!)", "g");
+  const LETTERS = /[A-Za-zÀ-ÿ]{2,}/;
+  const SKIP_SEL = "script,style,pre,code,kbd,samp,var,textarea,[translate='no'],#selftest-result";
+  const INLINE = new Set(["b", "strong", "em", "i", "a", "span", "small", "sub", "sup", "abbr", "code", "kbd", "mark", "q", "u", "s", "var", "tspan", "br"]);
+  const T_ATTRS = ["title", "aria-label", "placeholder", "alt"];
+  const reEsc = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const ATOMS = [...new Set([...D.blocks.map((b) => b.title), ...Object.values(D.steps).flatMap((st) => [st.title, st.path]), ...D.routes.map((r) => r.title)])]
+    .filter((t) => t && t.length >= 8).sort((a, b) => b.length - a.length || (a < b ? -1 : 1));
+  const ATOM_RX = ATOMS.length ? new RegExp(`(?<![A-Za-zÀ-ÿ0-9])(?:${ATOMS.map(reEsc).join("|")})(?![A-Za-zÀ-ÿ0-9])`, "g") : null;
+  function maskParts(parts, atoms = true) { // → { key, slots, lead, trail }
+    const slots = [];
+    const ph = (slot) => { slots.push(slot); return `{${slots.length - 1}}`; };
+    const maskText = (t) => t.replace(TOK_RX, (m) => ph({ k: "t", v: m }));
+    let key = "";
+    for (const p of parts) {
+      if (typeof p !== "string") { key += ph({ k: "e", el: p }); continue; }
+      if (atoms && ATOM_RX) {
+        let last = 0, m;
+        ATOM_RX.lastIndex = 0;
+        while ((m = ATOM_RX.exec(p))) { key += maskText(p.slice(last, m.index)) + ph({ k: "a", v: m[0] }); last = m.index + m[0].length; }
+        key += maskText(p.slice(last));
+      } else key += maskText(p);
+    }
+    const lead = key.match(/^\s*/)[0], trail = key.match(/\s*$/)[0];
+    key = key.replace(/\s+/g, " ").trim();
+    if (key === "{0}" && slots.length === 1 && slots[0].k === "a") { const r = maskParts([slots[0].v], false); return { ...r, lead, trail }; }
+    return { key, slots, lead, trail };
+  }
+  const hasWords = (key) => LETTERS.test(key.replace(/\{\d+\}/g, " "));
+  const hasAtoms = (m) => m.slots.some((sl) => sl.k === "a");
+  const lookup = (key, lang = LANG) => (CAT[lang] ? CAT[lang].get(key) : undefined);
+  function record(m, example) {
+    if (m.key && !HARVEST.has(m.key)) HARVEST.set(m.key, String(example).replace(/\s+/g, " ").trim().slice(0, 400));
+    m.slots.forEach((sl) => { if (sl.k === "a") trString(sl.v, false); });
+  }
+  function fillTok(v) { // grouped numbers follow the reading language: «14 500» → «14,500» outside Spanish
+    if (LANG !== "es" && /^[0-9]{1,3}(?:[   ][0-9]{3})+(?:[.,][0-9]+)?$/.test(v)) return v.replace(/,(?=[0-9]+$)/, ".").replace(/[   ]/g, ",");
+    return v;
+  }
+  const slotText = (sl) => (!sl ? "" : sl.k === "a" ? trString(sl.v, false) : sl.k === "t" ? fillTok(sl.v) : sl.el.textContent);
+  function trString(text, atoms = true, ctx = null) { // a string in the reading language; text without a translation stays as it is
+    const raw = String(text);
+    if (!HARVEST && LANG === "es") return raw;
+    const m = maskParts([raw], atoms);
+    if (!hasWords(m.key) && !hasAtoms(m)) return raw;
+    if (HARVEST) { if (hasWords(m.key)) record(m, ctx && ctx.length > raw.length + 2 ? `${raw.trim()}  ⟦en: ${ctx}⟧` : raw); else record({ key: "", slots: m.slots }, ""); return raw; }
+    const t = hasWords(m.key) ? lookup(m.key) : m.key;
+    return t === undefined ? raw : m.lead + t.replace(/\{(\d+)\}/g, (_, i) => slotText(m.slots[+i])) + m.trail;
+  }
+  const ORIG_UNIT = new WeakMap(), ORIG_TXT = new WeakMap(), ORIG_ATTR = new WeakMap();
+  function trUnit(el, kids) {
+    const parts = kids.map((n) => (n.nodeType === 3 ? n.data : n)), m = maskParts(parts);
+    if (!hasWords(m.key) && !hasAtoms(m)) return false;
+    if (HARVEST) { record(hasWords(m.key) ? m : { key: "", slots: m.slots }, el.textContent); return true; }
+    const t = hasWords(m.key) ? lookup(m.key) : m.key;
+    if (t === undefined) return false;
+    const full = m.lead + t + m.trail, out = [], used = new Set(), rx = /\{(\d+)\}/g;
+    let last = 0, mm;
+    while ((mm = rx.exec(full))) {
+      if (mm.index > last) out.push(document.createTextNode(full.slice(last, mm.index)));
+      const sl = m.slots[+mm[1]];
+      if (sl && sl.k === "e") { if (!used.has(sl.el)) { out.push(sl.el); used.add(sl.el); } } else if (sl) out.push(document.createTextNode(slotText(sl)));
+      last = mm.index + mm[0].length;
+    }
+    if (last < full.length) out.push(document.createTextNode(full.slice(last)));
+    m.slots.forEach((sl) => { if (sl.k === "e" && !used.has(sl.el)) out.push(sl.el); }); // nothing the translation omits is lost
+    if (!ORIG_UNIT.has(el)) ORIG_UNIT.set(el, parts);
+    el.replaceChildren(...out);
+    return true;
+  }
+  function trTextNode(n) {
+    const t = trString(n.data, true, HARVEST && n.parentElement ? n.parentElement.textContent : null);
+    if (t !== n.data) { if (!ORIG_TXT.has(n)) ORIG_TXT.set(n, n.data); n.data = t; }
+  }
+  function trAttrs(el) {
+    for (const a of T_ATTRS) {
+      if (!el.hasAttribute(a)) continue;
+      const v = el.getAttribute(a), rec = ORIG_ATTR.get(el) || {};
+      if (rec[a] && rec[a].out === v) continue;
+      const t = trString(v);
+      if (t !== v) { rec[a] = { orig: v, out: t }; ORIG_ATTR.set(el, rec); el.setAttribute(a, t); }
+    }
+  }
+  const BLOCKY = "div,p,ul,ol,li,table,section,figure,svg,pre,details,button,h1,h2,h3,h4,dl";
+  const skipped = (el) => !el || !!el.closest(SKIP_SEL);
+  function trTree(root) {
+    if (!root || (LANG === "es" && !HARVEST)) return;
+    if (root.nodeType === 3) { if (!skipped(root.parentElement)) trTextNode(root); return; }
+    if (root.nodeType !== 1 || skipped(root)) return;
+    const stack = [root];
+    while (stack.length) {
+      const el = stack.pop();
+      if (el.matches(SKIP_SEL)) continue;
+      trAttrs(el);
+      const kids = Array.from(el.childNodes);
+      if (kids.some((n) => n.nodeType === 3 && LETTERS.test(n.data))) {
+        const unit = kids.some((n) => n.nodeType === 1) &&
+          kids.every((n) => n.nodeType === 3 || (n.nodeType === 1 && INLINE.has(n.localName) && !n.querySelector(BLOCKY)));
+        if (!(unit && trUnit(el, kids))) kids.forEach((n) => { if (n.nodeType === 3) trTextNode(n); });
+      }
+      for (let i = el.children.length - 1; i >= 0; i--) stack.push(el.children[i]);
+    }
+  }
+  function restoreTree(root) { // back to the Spanish source, in place (listeners and state are kept)
+    for (const el of [root, ...root.querySelectorAll("*")]) {
+      const o = ORIG_UNIT.get(el);
+      if (o) { el.replaceChildren(...o.map((p) => (typeof p === "string" ? document.createTextNode(p) : p))); ORIG_UNIT.delete(el); }
+      const ra = ORIG_ATTR.get(el);
+      if (ra) { for (const [a, r] of Object.entries(ra)) if (el.getAttribute(a) === r.out) el.setAttribute(a, r.orig); ORIG_ATTR.delete(el); }
+    }
+    const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    let n;
+    while ((n = w.nextNode())) { const o = ORIG_TXT.get(n); if (o !== undefined) { n.data = o; ORIG_TXT.delete(n); } }
+  }
+  function i18nHandle(recs) {
+    if (LANG === "es" && !HARVEST) return;
+    const roots = new Set();
+    for (const r of recs) {
+      if (r.type === "attributes") { if (r.target.isConnected && !skipped(r.target)) trAttrs(r.target); continue; }
+      const t = r.type === "childList" ? r.target : r.target.parentElement;
+      if (t && t.isConnected) { if (r.type === "childList") ORIG_UNIT.delete(t); roots.add(t); }
+    }
+    const list = [...roots];
+    for (const t of list) if (!list.some((o) => o !== t && o.contains(t))) trTree(t);
+    if (i18nObs) i18nObs.takeRecords();
+  }
+  const i18nObs = typeof MutationObserver === "function" ? new MutationObserver(i18nHandle) : null;
+  const i18nFlush = () => { if (i18nObs) i18nHandle(i18nObs.takeRecords()); };
+  const fmtLocale = () => LOCALE[LANG] || "es-ES";
+  // a Spanish leftover: a catalogued Spanish text, accented Spanish letters or Spanish function words
+  const ES_STRONG = /(?<![A-Za-zÀ-ÿ])(del|los|las|que|por|para|una|sin|sus|con|el|la|según|también|cada|entre|sobre|desde|hasta)(?![A-Za-zÀ-ÿ])/i;
+  const ES_WEAK = /(?<![A-Za-zÀ-ÿ])(de|y|en|se|al|es|un|lo|o)(?![A-Za-zÀ-ÿ])/gi;
+  function looksSpanish(text) {
+    if (LANG === "es") return false;
+    const m = maskParts([text]);
+    if (m.slots.some((sl) => { if (sl.k !== "a") return false; const ak = maskParts([sl.v], false).key; return lookup(ak) !== ak; })) return true;
+    if (!hasWords(m.key)) return false;
+    const t = lookup(m.key);
+    if (t !== undefined && t !== m.key) return true;
+    const plain = m.key.replace(/\{\d+\}/g, " ");
+    return /[áéíóúñÁÉÍÓÚÑ¿¡]/.test(plain) || ES_STRONG.test(plain) || (plain.match(ES_WEAK) || []).length >= 2;
+  }
+
+  // ------------------------------------------------------------------ tooltip
+  const tip = $("#tooltip");
+  function showTip(ev, title, rows) {
+    tip.innerHTML = "";
+    if (title) tip.appendChild(Object.assign(document.createElement("div"), { className: "tt-title", textContent: title }));
+    for (const [label, value, color] of rows) {
+      const r = h("div", { class: "tt-row" });
+      if (color) r.appendChild(h("span", { class: "tt-key", style: `background:${color}` }));
+      r.appendChild(Object.assign(document.createElement("b"), { textContent: value }));
+      r.appendChild(Object.assign(document.createElement("span"), { textContent: label }));
+      tip.appendChild(r);
+    }
+    tip.hidden = false;
+    const pad = 14, r = tip.getBoundingClientRect();
+    let x = (ev.clientX ?? 0) + pad, y = (ev.clientY ?? 0) + pad;
+    if (ev.type === "focus" && ev.target.getBoundingClientRect) { const b = ev.target.getBoundingClientRect(); x = b.right + 6; y = b.top; }
+    if (x + r.width > window.innerWidth - 8) x = Math.max(8, x - r.width - 2 * pad);
+    if (y + r.height > window.innerHeight - 8) y = Math.max(8, y - r.height - 2 * pad);
+    tip.style.left = x + "px"; tip.style.top = y + "px";
+  }
+  const hideTip = () => { tip.hidden = true; };
+
+  // ------------------------------------------------------------------ syntax highlighting (Python, TOML)
+  const PY_KW = new Set("def class return if elif else for while in not and or is None True False import from as with try except finally raise lambda yield pass break continue global nonlocal assert del async await".split(" "));
+  const PY_RX = /(#[^\n]*)|([rbfuRBFU]{0,2}"""[\s\S]*?(?:"""|$)|[rbfuRBFU]{0,2}'''[\s\S]*?(?:'''|$)|[rbfuRBFU]{0,2}"(?:\\.|[^"\\\n])*"?|[rbfuRBFU]{0,2}'(?:\\.|[^'\\\n])*'?)|(@[\w.]+)|\b(\d[\d_]*(?:\.\d+)?(?:e[+-]?\d+)?)\b|\b([A-Za-z_]\w*)\b/g;
+  const TOML_RX = /(#[^\n]*)|("(?:\\.|[^"\\\n])*"?|'[^'\n]*'?)|(^[ \t]*\[[^\]\n]+\])|(^[ \t]*[\w.\-]+(?=\s*=))|\b(true|false)\b|(-?\b\d[\d_]*(?:\.\d+)?(?:e[+-]?\d+)?\b)/gm;
+  function tokens(text, lang) {
+    const out = [];
+    let last = 0, m;
+    const push = (cls, t) => { if (t) out.push([cls, t]); };
+    if (lang === "py") {
+      PY_RX.lastIndex = 0;
+      while ((m = PY_RX.exec(text))) {
+        push("", text.slice(last, m.index));
+        if (m[1]) push("tk-com", m[1]);
+        else if (m[2]) push("tk-str", m[2]);
+        else if (m[3]) push("tk-dec", m[3]);
+        else if (m[4]) push("tk-num", m[4]);
+        else if (m[5]) {
+          const w = m[5], next = text.slice(PY_RX.lastIndex).match(/^\s*\(/);
+          const prev = text.slice(Math.max(0, m.index - 6), m.index);
+          push(PY_KW.has(w) ? "tk-kw" : /(def|class)\s+$/.test(prev) ? "tk-def" : next ? "tk-fn" : /^(self|cls)$/.test(w) ? "tk-self" : "", w);
+        }
+        last = PY_RX.lastIndex;
+      }
+    } else if (lang === "toml") {
+      TOML_RX.lastIndex = 0;
+      while ((m = TOML_RX.exec(text))) {
+        if (m[0] === "") { TOML_RX.lastIndex++; continue; }
+        push("", text.slice(last, m.index));
+        push(m[1] ? "tk-com" : m[2] ? "tk-str" : m[3] ? "tk-sec" : m[4] ? "tk-key" : m[5] ? "tk-kw" : "tk-num", m[0]);
+        last = TOML_RX.lastIndex;
+      }
+    }
+    push("", text.slice(last));
+    return out;
+  }
+  function highlightLines(lines, lang) {
+    if (lang !== "py" && lang !== "toml") return lines.map(esc);
+    const out = [""];
+    for (const [cls, t] of tokens(lines.join("\n"), lang)) {
+      t.split("\n").forEach((part, i) => {
+        if (i) out.push("");
+        if (part) out[out.length - 1] += cls ? `<span class="${cls}">${esc(part)}</span>` : esc(part);
+      });
+    }
+    return out;
+  }
+
+  // ------------------------------------------------------------------ item renderers
+  function codeActions(item, where) {
+    const box = h("div", { class: "actions" });
+    if (item.vscode) box.appendChild(h("a", { class: "btn btn-small", href: item.vscode, title: "Abre el editor en esta línea" }, "Abrir en el editor"));
+    box.appendChild(btn("Copiar ubicación", () => copy(where, where), "btn btn-small", { "data-copy": "where" }));
+    return box;
+  }
+  function codeBlock(ref, title) {
+    const box = h("div", { class: "codeblock", "data-line": ref.line });
+    const head = h("div", { class: "codehead" });
+    const fn = title || ref.func;
+    head.appendChild(h("span", { class: "where" }, (fn ? `<span class="fn">${esc(fn)}</span>` : "") + esc(`${ref.file}:${ref.line}`) +
+      (ref.func_range ? ` <span class="range">función en líneas ${ref.func_range[0]}–${ref.func_range[1]}</span>` : "")));
+    head.appendChild(codeActions(ref, ref.abs ? `${ref.abs}:${ref.line}` : `${ref.file}:${ref.line}`));
+    box.appendChild(head);
+    const pre = h("pre", { class: "code", tabindex: "0" });
+    const html = highlightLines(ref.snippet.map((l) => l.t), ref.lang);
+    pre.innerHTML = ref.snippet.map((l, i) => `<span class="ln${l.n === ref.line ? " hit" : ""}"><span class="n">${l.n}</span>${html[i] || ""}</span>`).join("");
+    box.appendChild(pre);
+    return box;
+  }
+  function fileBlock(f) {
+    const wrapEl = h("div", { class: "fileblock" });
+    const lab = h("div", { class: "filelabel" }, `<span class="kind">${esc(f.kind)}</span><span>${esc(f.label)}</span>`);
+    if (f.vscode) lab.appendChild(h("a", { class: "btn btn-small", href: f.vscode }, "Abrir en el editor"));
+    lab.appendChild(btn("Copiar ruta", () => copy(f.abs || f.path, f.path)));
+    wrapEl.appendChild(lab);
+    const pre = h("pre", { class: "file" });
+    pre.textContent = f.text;
+    wrapEl.appendChild(pre);
+    return wrapEl;
+  }
+  function noteBlock(n) {
+    const pre = h("pre", { class: "file" });
+    pre.textContent = n.text;
+    return add(h("div", { class: "noteblock" }), add(h("div", { class: "filelabel" }), btn("Copiar", () => copy(n.text, "texto"))), pre);
+  }
+  const itemBlock = (it) => (it.type === "code" ? codeBlock(it) : it.type === "file" ? fileBlock(it) : noteBlock(it));
+  const itemWhere = (it) => (it.type === "code" ? `${it.file}:${it.line}` : it.type === "file" ? it.label : "");
+
+  function depBlock(d) {
+    const det = h("details", { class: "dep", "data-kind": d.kind });
+    det.appendChild(h("summary", {}, `<span class="dk ${d.kind}">${esc(KIND[d.kind])}</span><span>${md(d.label)}</span><span class="dloc">${esc(itemWhere(d.item))}</span>`));
+    const body = add(h("div", { class: "dbody" }), itemBlock(d.item));
+    if (d.step) body.appendChild(btn(`Ir al paso: ${esc(D.steps[d.step].title)} →`, () => selectStep(d.step, { from: "dep" }), "btn btn-small btn-accent", { "data-goto": d.step }));
+    det.appendChild(body);
+    return det;
+  }
+
+  // ------------------------------------------------------------------ charts
+  function figure(title, caption, draw, tableHead, tableRows) {
+    const fig = h("figure", { class: "chart" });
+    fig.appendChild(h("figcaption", { class: "chart-title" }, esc(title)));
+    const host = h("div", { class: "chart-host" });
+    fig.appendChild(host);
+    if (caption) fig.appendChild(h("p", { class: "chart-caption" }, md(caption)));
+    if (tableHead) fig.appendChild(more("Ver los datos en tabla", [table(tableHead, tableRows, esc)], false, "more chart-table"));
+    const entry = { host, draw };
+    mounted.push(entry);
+    requestAnimationFrame(() => redraw(entry));
+    return fig;
+  }
+  function redraw(entry) {
+    if (!entry.host.isConnected) return;
+    const w = Math.max(280, Math.floor(entry.host.clientWidth || 640));
+    entry.host.innerHTML = "";
+    entry.host.appendChild(entry.draw(w));
+  }
+  function legend(items) {
+    return add(h("div", { class: "legend-row" }), items.map(([label, color, shape]) =>
+      add(h("span", { class: "lg" }), h("span", { class: `lg-key ${shape || "dot"}`, style: `--c:${color}` }), document.createTextNode(label))));
+  }
+  const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+  const SERIES = ["var(--series-1)", "var(--series-2)", "var(--series-3)"];
+  function scale(d0, d1, r0, r1) { const k = (r1 - r0) / ((d1 - d0) || 1); return (v) => r0 + (v - d0) * k; }
+  function ticks(lo, hi, n = 5) {
+    const span = hi - lo || 1, step0 = Math.pow(10, Math.floor(Math.log10(span / n))), err = span / n / step0;
+    const step = step0 * (err >= 7.5 ? 10 : err >= 3.5 ? 5 : err >= 1.5 ? 2 : 1);
+    const out = [];
+    for (let v = Math.ceil(lo / step) * step; v <= hi + 1e-12; v += step) out.push(+v.toFixed(10));
+    return out;
+  }
+  const fmt = (v, d = 4) => (Math.abs(v) >= 1000 ? v.toFixed(0) : Number(v.toPrecision(d)).toString());
+
+  // calendar of the forward-chaining blocks
+  function chartFolds(c) {
+    const F = SH[c.ref];
+    const ses = F.sessions, t = (x) => Date.parse(x);
+    const lo = t(ses[0].start), hi = t(ses[ses.length - 1].end), pad = (hi - lo) * 0.015;
+    const head = ["Bloque", "Entrenamiento", "Prueba", "Ensayos train / test"];
+    const rows = F.blocks.map((b) => [b.block, `${b.train[0]} … ${b.train[b.train.length - 1]} (${b.train.length})`, b.test.join(", "), `${b.n_train} / ${b.n_test}`]);
+    return figure(c.title, c.caption, (W) => {
+      const left = W < 520 ? 34 : 70, rowH = 18, gap = 7, top = 30, H = top + F.blocks.length * (rowH + gap) + 8;
+      const x = scale(lo - pad, hi + pad, left, W - 8);
+      const svg = s("svg", { width: W, height: H, viewBox: `0 0 ${W} ${H}`, class: "svg-chart", role: "img", "aria-label": c.title });
+      const months = [];
+      const d0 = new Date(lo); d0.setDate(1);
+      for (let d = new Date(d0); d.getTime() <= hi; d.setMonth(d.getMonth() + 1)) months.push(new Date(d));
+      const every = Math.ceil(months.length / Math.max(2, Math.floor((W - left) / 70)));
+      months.forEach((m, i) => {
+        const X = x(m.getTime());
+        if (X < left) return;
+        svg.appendChild(s("line", { x1: X, x2: X, y1: top - 6, y2: H - 6, class: "grid" }));
+        if (i % every === 0) svg.appendChild(s("text", { x: X + 3, y: top - 12, class: "axis-text" }, m.toLocaleDateString(fmtLocale(), { month: "short", year: "2-digit" })));
+      });
+      F.blocks.forEach((b, k) => {
+        const y = top + k * (rowH + gap);
+        svg.appendChild(s("text", { x: left - 8, y: y + rowH - 5, class: "axis-text", "text-anchor": "end" }, W < 520 ? `B${b.block}` : `Bloque ${b.block}`));
+        const train = new Set(b.train), test = new Set(b.test);
+        ses.forEach((se) => {
+          const side = train.has(se.name) ? "train" : test.has(se.name) ? "test" : "none";
+          const X = x(t(se.start)), w = Math.max(3, x(t(se.end)) - X);
+          const g = s("g", { class: `cell ${side}`, tabindex: side === "none" ? null : "0" });
+          g.appendChild(s("rect", { x: X - 3, y: y - 2, width: w + 6, height: rowH + 4, class: "hit" }));
+          g.appendChild(s("rect", { x: X, y: side === "none" ? y + rowH / 2 - 1 : y, width: w, height: side === "none" ? 2 : rowH, rx: 1.5, class: "mark" }));
+          const info = (ev) => showTip(ev, `${se.name} · bloque ${b.block}`, [["lado", side === "train" ? "entrenamiento" : side === "test" ? "prueba" : "aún no usada"], ["inicio", se.start.replace("T", " ")], ["ensayos", String(se.n)]]);
+          g.addEventListener("pointermove", info); g.addEventListener("focus", info);
+          g.addEventListener("pointerleave", hideTip); g.addEventListener("blur", hideTip);
+          svg.appendChild(g);
+        });
+      });
+      return add(h("div"), svg, legend([["entrenamiento", "var(--series-1)", "bar"], ["prueba", "var(--series-2)", "bar"], ["sesión futura (no usada en ese bloque)", "var(--muted)", "line"]]));
+    }, head, rows);
+  }
+
+  // one channel of one trial through the preprocessing stages
+  function chartStages(c) {
+    const S0 = SH[c.ref];
+    const times = [-700, -600, -500, -250, -1];
+    const head = ["Etapa", ...times.map((t) => `${t} ms`)];
+    const valueAt = (se, tms) => { const i = Math.round(tms * S0.fs / 1000) - se.t0; return i >= 0 && i < se.values.length ? se.values[i] : null; };
+    const rows = S0.series.map((se) => [se.name + ` (${se.unit})`, ...times.map((t) => { const v = valueAt(se, t); return v === null ? "—" : fmt(v, 6); })]);
+    return figure(c.title, c.caption, (W) => {
+      const left = W < 520 ? 44 : 150, right = 10, rowH = 64, gap = 12, top = 6;
+      const H = top + S0.series.length * (rowH + gap) + 22;
+      const x = scale(-700, 0, left, W - right);
+      const svg = s("svg", { width: W, height: H, viewBox: `0 0 ${W} ${H}`, class: "svg-chart stages", role: "img", "aria-label": c.title });
+      S0.series.forEach((se, k) => {
+        const y0 = top + k * (rowH + gap), vals = se.values;
+        const lo = Math.min(...vals), hi = Math.max(...vals), m = (hi - lo) * 0.08 || 1;
+        const y = scale(lo - m, hi + m, y0 + rowH, y0);
+        const focus = se.id === c.focus;
+        const g = s("g", { class: "stage" + (focus ? " focus" : "") });
+        g.appendChild(s("rect", { x: left, y: y0, width: W - left - right, height: rowH, class: "plot-bg" }));
+        if (S0.baseline && se.t0 <= S0.baseline[0]) g.appendChild(s("rect", { x: x(S0.baseline[0]), y: y0, width: x(S0.baseline[1]) - x(S0.baseline[0]), height: rowH, class: "band" }));
+        if (lo < 0 && hi > 0) g.appendChild(s("line", { x1: left, x2: W - right, y1: y(0), y2: y(0), class: "zero" }));
+        const d = vals.map((v, i) => `${i ? "L" : "M"}${x((se.t0 + i) * 1000 / S0.fs).toFixed(1)},${y(v).toFixed(1)}`).join("");
+        g.appendChild(s("path", { d, class: "line" }));
+        const label = W < 520 ? se.id : se.name;
+        g.appendChild(s("text", { x: W < 520 ? 4 : 8, y: y0 + 14, class: "stage-label" }, label));
+        g.appendChild(s("text", { x: W < 520 ? 4 : 8, y: y0 + 30, class: "axis-text" }, se.unit));
+        svg.appendChild(g);
+      });
+      const yAxis = top + S0.series.length * (rowH + gap) + 4;
+      for (const tms of [-700, -600, -500, -400, -300, -200, -100, 0]) {
+        svg.appendChild(s("text", { x: x(tms), y: yAxis + 10, class: "axis-text", "text-anchor": "middle" }, W < 520 && tms % 200 ? "" : `${tms}`));
+      }
+      svg.appendChild(s("text", { x: W - right, y: yAxis + 10, class: "axis-text", "text-anchor": "end", dy: "1.1em" }, "ms respecto al onset"));
+      const cross = s("line", { y1: top, y2: yAxis - 6, class: "crosshair", visibility: "hidden" });
+      svg.appendChild(cross);
+      const overlay = s("rect", { x: left, y: top, width: W - left - right, height: yAxis - top - 6, class: "overlay" });
+      overlay.addEventListener("pointermove", (ev) => {
+        const r = svg.getBoundingClientRect(), px = ev.clientX - r.left;
+        const tms = Math.max(-700, Math.min(-1, Math.round(-700 + (px - left) / (W - left - right) * 700)));
+        cross.setAttribute("x1", x(tms)); cross.setAttribute("x2", x(tms)); cross.setAttribute("visibility", "visible");
+        showTip(ev, `${S0.channel} · ${tms} ms`, S0.series.map((se) => { const v = valueAt(se, tms); return [se.name, v === null ? "fuera de la ventana" : `${fmt(v, 6)} ${se.unit}`]; }));
+      });
+      overlay.addEventListener("pointerleave", () => { cross.setAttribute("visibility", "hidden"); hideTip(); });
+      svg.appendChild(overlay);
+      return svg;
+    }, head, rows);
+  }
+
+  // per-channel dot plot (two series)
+  function chartChannels(c) {
+    const ch = c.channels, ser = c.series;
+    const head = ["Canal", ...ser.map((x) => x.name)];
+    const rows = ch.map((name, i) => [name, ...ser.map((x) => fmt(x.values[i], 6))]);
+    return figure(c.title, c.caption, (W) => {
+      const left = 52, right = 8, top = 10, H = 210, bottom = 34;
+      const all = ser.flatMap((x) => x.values).concat(c.ref_line !== undefined ? [c.ref_line] : []);
+      let lo = Math.min(...all), hi = Math.max(...all);
+      const m = (hi - lo) * 0.1 || Math.abs(hi) * 0.1 || 0.1; lo -= m; hi += m;
+      const band = (W - left - right) / ch.length;
+      const xc = (i) => left + band * (i + 0.5), y = scale(lo, hi, H - bottom, top);
+      const svg = s("svg", { width: W, height: H, viewBox: `0 0 ${W} ${H}`, class: "svg-chart", role: "img", "aria-label": c.title });
+      for (const tv of ticks(lo, hi, 4)) {
+        svg.appendChild(s("line", { x1: left, x2: W - right, y1: y(tv), y2: y(tv), class: "grid" }));
+        svg.appendChild(s("text", { x: left - 6, y: y(tv) + 4, class: "axis-text", "text-anchor": "end" }, fmt(tv, 3)));
+      }
+      if (c.ref_line !== undefined) svg.appendChild(s("line", { x1: left, x2: W - right, y1: y(c.ref_line), y2: y(c.ref_line), class: "refline" }));
+      const step = Math.ceil(ch.length / Math.max(4, Math.floor((W - left) / 34)));
+      ch.forEach((name, i) => {
+        if (i % step === 0) svg.appendChild(s("text", { x: xc(i), y: H - bottom + 16, class: "axis-text", "text-anchor": "middle" }, name.replace("CH", "")));
+        const g = s("g", { class: "col", tabindex: "0" });
+        g.appendChild(s("rect", { x: xc(i) - band / 2, y: top, width: band, height: H - bottom - top, class: "hit" }));
+        ser.forEach((x, k) => g.appendChild(s("circle", { cx: xc(i) + (k - (ser.length - 1) / 2) * Math.min(5, band / 4), cy: y(x.values[i]), r: 4, class: "dot", style: `fill:${SERIES[k]}` })));
+        const info = (ev) => showTip(ev, name, ser.map((x, k) => [x.name, `${fmt(x.values[i], 6)} ${c.unit || ""}`, SERIES[k]]));
+        g.addEventListener("pointermove", info); g.addEventListener("focus", info);
+        g.addEventListener("pointerleave", hideTip); g.addEventListener("blur", hideTip);
+        svg.appendChild(g);
+      });
+      svg.appendChild(s("text", { x: left, y: H - 4, class: "axis-text" }, `canal (CHxx) · ${c.unit || ""}`));
+      return add(h("div"), legend(ser.map((x, k) => [x.name, SERIES[k], "dot"])), svg);
+    }, head, rows);
+  }
+
+  // metrics per classifier: seed dots + mean ± sd
+  function chartMetrics(c) {
+    const M = SH[c.ref];
+    const cl = [...M.classifiers].sort((a, b) => b.mean - a.mean);
+    const head = ["Clasificador", ...M.seeds.map((x) => `semilla ${x}`), "media", "DE (n − 1)"];
+    const rows = cl.map((x) => [x.name, ...x.seeds.map((v) => v.toFixed(4)), x.mean.toFixed(4), x.sd.toFixed(4)]);
+    return figure(c.title, c.caption, (W) => {
+      const left = W < 520 ? 120 : 170, right = 14, rowH = 26, top = 8, bottom = 30;
+      const H = top + cl.length * rowH + bottom;
+      const vals = cl.flatMap((x) => x.seeds.concat([x.mean - x.sd, x.mean + x.sd, M.chance]));
+      const lo = Math.min(...vals) - 0.01, hi = Math.max(...vals) + 0.01;
+      const x = scale(lo, hi, left, W - right);
+      const svg = s("svg", { width: W, height: H, viewBox: `0 0 ${W} ${H}`, class: "svg-chart", role: "img", "aria-label": c.title });
+      for (const tv of ticks(lo, hi, 5)) {
+        svg.appendChild(s("line", { x1: x(tv), x2: x(tv), y1: top, y2: H - bottom, class: "grid" }));
+        svg.appendChild(s("text", { x: x(tv), y: H - bottom + 14, class: "axis-text", "text-anchor": "middle" }, tv.toFixed(2)));
+      }
+      svg.appendChild(s("line", { x1: x(M.chance), x2: x(M.chance), y1: top, y2: H - bottom, class: "refline" }));
+      svg.appendChild(s("text", { x: x(M.chance) + 4, y: top + 10, class: "axis-text" }, "azar"));
+      cl.forEach((c2, k) => {
+        const yc = top + k * rowH + rowH / 2;
+        const g = s("g", { class: "row", tabindex: "0" });
+        g.appendChild(s("rect", { x: 0, y: yc - rowH / 2, width: W, height: rowH, class: "hit" }));
+        g.appendChild(s("text", { x: left - 10, y: yc + 4, class: "row-label", "text-anchor": "end" }, c2.name));
+        g.appendChild(s("line", { x1: x(c2.mean - c2.sd), x2: x(c2.mean + c2.sd), y1: yc, y2: yc, class: "range" }));
+        g.appendChild(s("line", { x1: x(c2.mean), x2: x(c2.mean), y1: yc - 7, y2: yc + 7, class: "mean" }));
+        c2.seeds.forEach((v, i) => g.appendChild(s("circle", { cx: x(v), cy: yc, r: 4.5, class: "dot", style: `fill:${SERIES[i]}` })));
+        const info = (ev) => showTip(ev, c2.name, [["media ± DE", `${c2.mean.toFixed(4)} ± ${c2.sd.toFixed(4)}`], ...c2.seeds.map((v, i) => [`semilla ${M.seeds[i]}`, v.toFixed(4), SERIES[i]])]);
+        g.addEventListener("pointermove", info); g.addEventListener("focus", info);
+        g.addEventListener("pointerleave", hideTip); g.addEventListener("blur", hideTip);
+        svg.appendChild(g);
+      });
+      svg.appendChild(s("text", { x: W - right, y: H - 4, class: "axis-text", "text-anchor": "end" }, M.metric));
+      return add(h("div"), legend(M.seeds.map((x, i) => [`semilla ${x}`, SERIES[i], "dot"]).concat([["media ± DE", "var(--text)", "line"]])), svg);
+    }, head, rows);
+  }
+
+  function chartConfusion(c) {
+    const m = c.matrix, max = Math.max(...m.flat());
+    const head = ["verdadera \\ asignada", ...c.classes];
+    const rows = m.map((r, i) => [c.classes[i], ...r.map(String)]);
+    return figure(c.title, c.caption, (W) => {
+      const cell = Math.min(110, (W - 140) / 2), left = 130, top = 26, H = top + cell * 2 + 12;
+      const svg = s("svg", { width: Math.min(W, left + cell * 2 + 10), height: H, class: "svg-chart", role: "img", "aria-label": c.title });
+      c.classes.forEach((name, j) => svg.appendChild(s("text", { x: left + cell * (j + 0.5), y: top - 8, class: "axis-text", "text-anchor": "middle" }, name)));
+      m.forEach((r, i) => {
+        svg.appendChild(s("text", { x: left - 8, y: top + cell * (i + 0.5) + 4, class: "axis-text", "text-anchor": "end" }, c.classes[i]));
+        r.forEach((v, j) => {
+          const a = 0.12 + 0.75 * v / max;
+          svg.appendChild(s("rect", { x: left + cell * j + 1, y: top + cell * i + 1, width: cell - 2, height: cell - 2, rx: 4, class: "cm-cell", style: `fill-opacity:${a.toFixed(2)}` }));
+          svg.appendChild(s("text", { x: left + cell * (j + 0.5), y: top + cell * (i + 0.5) + 5, class: "cm-text" + (a > 0.55 ? " on-dark" : ""), "text-anchor": "middle" }, String(v)));
+        });
+      });
+      return svg;
+    }, head, rows);
+  }
+
+  function chartShapes(c) {
+    const items = SH[c.ref];
+    const fig = h("figure", { class: "chart" });
+    fig.appendChild(h("figcaption", { class: "chart-title" }, esc(c.title)));
+    const row = h("div", { class: "shapes" });
+    items.forEach((it, i) => {
+      if (i) row.appendChild(h("span", { class: "shape-arrow", "aria-hidden": "true" }, "→"));
+      row.appendChild(h("div", { class: "shape" }, `<b>${esc(it.label)}</b><code>${esc(it.shape)}</code><small>${esc(it.note)}</small>`));
+    });
+    fig.appendChild(row);
+    return fig;
+  }
+
+  // ------------------------------------------------------------------ typed visuals (one per side of a step)
+  const KIND_LABEL = { table: "tabla", tensor: "tensor", waveform: "señal temporal", spectrum: "espectro", figure: "figura", schema: "esquema", hierarchy: "jerarquía" };
+  const KIND_ICON = { table: "▦", tensor: "◫", waveform: "∿", spectrum: "≋", figure: "▣", schema: "◇", hierarchy: "⋔" };
+  const SIDE_LABEL = { in: "Entrada", out: "Salida", "in→out": "Entrada → salida" };
+  const SIDE_ORDER = { in: 0, "in→out": 1, out: 2 };
+  const kindBadge = (k) => `<span class="vk vk-${esc(k)}"><span aria-hidden="true">${KIND_ICON[k] || "·"}</span> ${esc(KIND_LABEL[k] || k)}</span>`;
+  const intEs = (n) => Number(n).toLocaleString(fmtLocale());
+  function vshell(v) {
+    const fig = h("figure", { class: "chart visual", "data-kind": v.kind, "data-side": v.side || "" });
+    fig.appendChild(h("figcaption", { class: "vhead" }, `<span class="vside">${esc(SIDE_LABEL[v.side] || "")}</span>${kindBadge(v.kind)}<span class="vtitle">${esc(v.title || "")}</span>`));
+    return fig;
+  }
+  function mount(host, draw) {
+    const entry = { host, draw };
+    mounted.push(entry);
+    requestAnimationFrame(() => redraw(entry));
+    return entry;
+  }
+
+  // ---- table card: TSV / CSV / JSON artifact
+  function tableCard(v) {
+    const fig = vshell(v), json = v.format === "json";
+    fig.appendChild(h("div", { class: "tc-meta" },
+      `<span class="tc-src"><span class="fmt">${esc(v.format)}</span><code>${esc(v.source)}</code></span>` +
+      `<span class="dims" title="dimensiones reales del archivo">${json ? `${intEs(v.n_rows)} claves` : `${intEs(v.n_rows)} filas × ${intEs(v.n_cols)} columnas`}</span>`));
+    if (!json) {
+      const shown = new Set(v.shown), MAX = 14;
+      const cols = h("div", { class: "tc-cols", "aria-label": "columnas del archivo" });
+      v.columns.slice(0, MAX).forEach((c) => cols.appendChild(h("span", { class: "col-chip" + (shown.has(c) ? " on" : "") }, esc(c))));
+      if (v.columns.length > MAX) cols.appendChild(h("span", { class: "col-chip more", title: v.columns.slice(MAX).join(", ") }, `+${v.columns.length - MAX} más`));
+      fig.appendChild(cols);
+    }
+    const head = (v.row_index ? ["fila"] : []).concat(v.shown);
+    const rows = v.rows.map((r, i) => (v.row_index ? [String(v.row_index[i] + 1)] : []).concat(r));
+    const t = table(head, rows, esc);
+    t.classList.add("tc-table");
+    fig.appendChild(t);
+    const shownRows = v.row_index ? v.row_index.map((i) => i + 1) : null;
+    fig.appendChild(h("p", { class: "chart-caption tc-foot" }, json
+      ? `${v.rows.length} de ${intEs(v.n_rows)} claves, con su tipo, tamaño y un extracto real.`
+      : `Filas ${shownRows.join(", ")} de ${intEs(v.n_rows)} · ${v.shown.length < v.n_cols ? `${v.shown.length} de ${v.n_cols} columnas · ` : ""}valores reales del archivo.`));
+    if (v.caption) fig.appendChild(h("p", { class: "chart-caption" }, md(v.caption)));
+    return fig;
+  }
+
+  // ---- diverging colour scale (two hues and a neutral midpoint, from the theme tokens)
+  function hex(c) { const m = /^#?([0-9a-f]{6})$/i.exec(c.trim()); const n = m ? parseInt(m[1], 16) : 0x888888; return [n >> 16, (n >> 8) & 255, n & 255]; }
+  function diverging() {
+    const neg = hex(css("--div-neg")), mid = hex(css("--div-mid")), pos = hex(css("--div-pos"));
+    return (t) => { t = Math.max(-1, Math.min(1, t)); const a = t < 0 ? neg : pos, k = Math.abs(t); return [0, 1, 2].map((i) => Math.round(mid[i] + (a[i] - mid[i]) * k)); };
+  }
+
+  // ---- tensor: shape schematic with named axes + heatmaps of real slices
+  function tensorShape(st) {
+    const f = (n) => 14 + 20 * Math.log10(Math.max(1, n));
+    const W = 220, H = 136, d = st.shape, ax = st.axes || [];
+    const svg = s("svg", { width: W, height: H, viewBox: `0 0 ${W} ${H}`, class: "tensor-svg", role: "img", "aria-label": `${st.label}: forma (${d.join(", ")})` });
+    if (d.length >= 3) {
+      const w = Math.min(118, Math.max(46, f(d[2]) * 1.5)), hh = Math.min(70, Math.max(26, f(d[1]) * 1.2)), dep = Math.min(34, Math.max(10, f(d[0]) * 0.5));
+      const x = 46, y = 18 + dep * 0.65, dx = dep * 0.9, dy = -dep * 0.65;
+      svg.appendChild(s("path", { d: `M${x},${y} L${x + dx},${y + dy} L${x + dx + w},${y + dy} L${x + w},${y} Z`, class: "t-top" }));
+      svg.appendChild(s("path", { d: `M${x + w},${y} L${x + w + dx},${y + dy} L${x + w + dx},${y + dy + hh} L${x + w},${y + hh} Z`, class: "t-side" }));
+      for (let k = 1; k < 4; k++) svg.appendChild(s("path", { d: `M${x + dx * k / 4},${y + dy * k / 4} l${w},0`, class: "t-slice" }));
+      svg.appendChild(s("rect", { x, y, width: w, height: hh, class: "t-front" }));
+      svg.appendChild(s("text", { x: x + w / 2, y: y + hh + 14, class: "t-lab", "text-anchor": "middle" }, `${intEs(d[2])} ${ax[2] || ""}`));
+      svg.appendChild(s("text", { x: x - 6, y: y + hh / 2 + 4, class: "t-lab", "text-anchor": "end" }, intEs(d[1])));
+      svg.appendChild(s("text", { x: x - 6, y: y + hh / 2 + 16, class: "t-lab sub", "text-anchor": "end" }, ax[1] || ""));
+      svg.appendChild(s("text", { x: x + dx / 2, y: y + dy - 4, class: "t-lab" }, `${intEs(d[0])} ${ax[0] || ""}`));
+    } else if (d.length === 2) {
+      const w = Math.min(150, Math.max(40, f(d[1]) * 1.6)), hh = Math.min(84, Math.max(20, f(d[0]) * 1.1)), x = 52, y = 14;
+      svg.appendChild(s("rect", { x, y, width: w, height: hh, class: "t-front" }));
+      for (let k = 1; k < 5; k++) svg.appendChild(s("line", { x1: x, x2: x + w, y1: y + hh * k / 5, y2: y + hh * k / 5, class: "t-slice" }));
+      svg.appendChild(s("text", { x: x + w / 2, y: y + hh + 14, class: "t-lab", "text-anchor": "middle" }, `${intEs(d[1])} ${ax[1] || ""}`));
+      svg.appendChild(s("text", { x: x - 6, y: y + hh / 2 + 4, class: "t-lab", "text-anchor": "end" }, intEs(d[0])));
+      svg.appendChild(s("text", { x: x - 6, y: y + hh / 2 + 16, class: "t-lab sub", "text-anchor": "end" }, ax[0] || ""));
+    } else {
+      const hh = Math.min(90, Math.max(24, f(d[0]) * 1.2)), x = 90, y = 14;
+      svg.appendChild(s("rect", { x, y, width: 14, height: hh, class: "t-front" }));
+      svg.appendChild(s("text", { x: x - 6, y: y + hh / 2 + 4, class: "t-lab", "text-anchor": "end" }, intEs(d[0])));
+      svg.appendChild(s("text", { x: x - 6, y: y + hh / 2 + 16, class: "t-lab sub", "text-anchor": "end" }, ax[0] || ""));
+    }
+    const box = h("div", { class: "tshape" });
+    box.appendChild(svg);
+    box.appendChild(h("div", { class: "tshape-text" }, `<b>${esc(st.label)}</b><code>(${d.join(", ")})</code>` +
+      `<small>${st.unit ? esc(st.unit) + (st.note ? " · " : "") : ""}${md(st.note || "")}</small>`));
+    return box;
+  }
+  function drawHeat(hm, W) {
+    const narrow = W < 520, left = narrow ? 42 : 58, right = 10, top = 6, bottom = 34;
+    const cw = (W - left - right) / hm.cols, ch = Math.max(3, Math.min(9, 230 / hm.rows));
+    const plotW = cw * hm.cols, plotH = ch * hm.rows, H = top + plotH + bottom + 30;
+    const color = diverging();
+    const cv = document.createElement("canvas");
+    cv.width = hm.cols; cv.height = hm.rows;
+    const ctx2 = cv.getContext("2d"), img = ctx2.createImageData(hm.cols, hm.rows);
+    hm.values.forEach((val, i) => { const [r, g, b] = color(val / hm.lim); img.data.set([r, g, b, 255], i * 4); });
+    ctx2.putImageData(img, 0, 0);
+    const svg = s("svg", { width: W, height: H, viewBox: `0 0 ${W} ${H}`, class: "svg-chart heat-svg", role: "img", "aria-label": `Mapa de calor ${hm.rows} × ${hm.cols}` });
+    svg.appendChild(s("image", { x: left, y: top, width: plotW, height: plotH, href: cv.toDataURL(), preserveAspectRatio: "none", style: "image-rendering:pixelated;image-rendering:crisp-edges" }));
+    svg.appendChild(s("rect", { x: left, y: top, width: plotW, height: plotH, class: "heat-frame" }));
+    const every = Math.ceil(hm.rows * 12 / plotH);
+    hm.row_labels.forEach((lab, i) => { if (i % every === 0) svg.appendChild(s("text", { x: left - 5, y: top + ch * (i + 0.5) + 3.5, class: "axis-text", "text-anchor": "end" }, lab)); });
+    if (hm.x0 !== null && hm.x0 !== undefined && hm.dx) {
+      const x1 = hm.x0 + hm.dx * hm.cols, step = (x1 - hm.x0) > 600 ? 100 : 50;
+      for (let t = Math.ceil(hm.x0 / step) * step; t <= x1 + 1e-9; t += step) {
+        const X = left + (t - hm.x0) / hm.dx * cw;
+        svg.appendChild(s("line", { x1: X, x2: X, y1: top + plotH, y2: top + plotH + 4, class: "grid" }));
+        if (!narrow || t % 200 === 0) svg.appendChild(s("text", { x: X, y: top + plotH + 15, class: "axis-text", "text-anchor": "middle" }, String(t)));
+      }
+    } else if (hm.col_labels) {
+      let prev = null, seg = 0;
+      hm.col_labels.forEach((lab, j) => {
+        const chName = lab.split(" @ ")[0];
+        if (chName !== prev) {
+          const X = left + j * cw;
+          if (j) svg.appendChild(s("line", { x1: X, x2: X, y1: top, y2: top + plotH, class: "heat-sep" }));
+          if (seg % Math.max(1, Math.ceil(34 / (cw * hm.cols / 29))) === 0) svg.appendChild(s("text", { x: X + 2, y: top + plotH + 15, class: "axis-text" }, chName.replace("CH", "")));
+          prev = chName; seg += 1;
+        }
+      });
+    }
+    svg.appendChild(s("text", { x: left, y: top + plotH + 29, class: "axis-text" }, `${hm.col_title}${hm.col_labels ? " (canal)" : ""} · filas: ${hm.row_title}`));
+    // colour legend
+    const lgW = Math.min(170, W - left - right - 150), lx = W - right - lgW - 44, ly = top + plotH + 24;
+    if (lgW > 60) {
+      const n = 24;
+      for (let k = 0; k < n; k++) { const [r, g, b] = color(-1 + 2 * (k + 0.5) / n); svg.appendChild(s("rect", { x: lx + k * lgW / n, y: ly, width: lgW / n + 0.5, height: 7, style: `fill:rgb(${r},${g},${b})` })); }
+      svg.appendChild(s("text", { x: lx - 4, y: ly + 7, class: "axis-text", "text-anchor": "end" }, `−${fmt(hm.lim, 3)}`));
+      svg.appendChild(s("text", { x: lx + lgW + 4, y: ly + 7, class: "axis-text" }, `+${fmt(hm.lim, 3)} ${hm.unit}`));
+      svg.appendChild(s("line", { x1: lx + lgW / 2, x2: lx + lgW / 2, y1: ly - 2, y2: ly + 9, class: "grid" }));
+    }
+    const overlay = s("rect", { x: left, y: top, width: plotW, height: plotH, class: "overlay" });
+    overlay.addEventListener("pointermove", (ev) => {
+      const r = svg.getBoundingClientRect(), j = Math.min(hm.cols - 1, Math.max(0, Math.floor((ev.clientX - r.left - left) / cw))), i = Math.min(hm.rows - 1, Math.max(0, Math.floor((ev.clientY - r.top - top) / ch)));
+      const where = hm.col_labels ? hm.col_labels[j] : `${fmt(hm.x0 + hm.dx * j, 5)} ms`;
+      showTip(ev, `${hm.row_title} ${hm.row_labels[i]}`, [[hm.col_labels ? "columna" : "tiempo", where], ["valor", `${fmt(hm.values[i * hm.cols + j], 5)} ${hm.unit}`]]);
+    });
+    overlay.addEventListener("pointerleave", hideTip);
+    svg.appendChild(overlay);
+    return svg;
+  }
+  function heatBlock(hm, label) {
+    const box = h("div", { class: "heat" });
+    box.appendChild(h("div", { class: "heat-title" }, `<b>${esc(label)}</b>${hm.note ? ` · ${md(hm.note)}` : ""}<span class="muted"> · escala divergente simétrica (percentil 98 de |valor|)</span>`));
+    const host = h("div", { class: "chart-host" });
+    box.appendChild(host);
+    mount(host, (W) => drawHeat(hm, W));
+    const pickCols = Array.from(new Set([0, 1, 2, 3, 4, 5, 6, 7].map((k) => Math.round(k * (hm.cols - 1) / 7))));
+    const colName = (j) => (hm.col_labels ? hm.col_labels[j] : `${fmt(hm.x0 + hm.dx * j, 5)} ms`);
+    box.appendChild(more("Ver los datos en tabla", [table([hm.row_title, ...pickCols.map(colName)], hm.row_labels.map((lab, i) => [lab, ...pickCols.map((j) => fmt(hm.values[i * hm.cols + j], 5))]), esc)], false, "more chart-table"));
+    return box;
+  }
+  function tensorVisual(v) {
+    const fig = vshell(v), row = h("div", { class: "tensor-row" });
+    v.stages.forEach((st, i) => {
+      if (i) row.appendChild(h("div", { class: "tensor-op" }, `<code>${esc(v.stages[i - 1].op || "")}</code><b aria-hidden="true">→</b>`));
+      row.appendChild(tensorShape(st));
+    });
+    fig.appendChild(row);
+    v.stages.filter((st) => st.heat).forEach((st) => fig.appendChild(heatBlock(st.heat, st.label)));
+    if (v.caption) fig.appendChild(h("p", { class: "chart-caption" }, md(v.caption)));
+    return fig;
+  }
+
+  // ---- waveform: stacked channels, before / after, ms against the onset
+  function waveformVisual(v) {
+    const fig = vshell(v), ser = v.series, chs = v.channels;
+    const tOf = (se, i) => se.t0 + i * 1000 / v.fs;
+    const lo = v.range ? v.range[0] : Math.min(...ser.map((se) => se.t0)), hi = v.range ? v.range[1] : Math.max(...ser.map((se) => tOf(se, se.values[0].length)));
+    const color = (se) => (se.role === "before" ? "var(--muted)" : "var(--series-1)");
+    fig.appendChild(legend(ser.map((se) => [se.name, color(se), "line"]).concat((v.bands || []).map((b) => [b.label, "var(--series-2)", "bar"])).concat(v.keep ? [["se conserva", "var(--series-3)", "bar"]] : [])));
+    const host = h("div", { class: "chart-host" });
+    fig.appendChild(host);
+    const valueAt = (se, k, t) => { const i = Math.round((t - se.t0) * v.fs / 1000); return i >= 0 && i < se.values[k].length ? se.values[k][i] : null; };
+    mount(host, (W) => {
+      const narrow = W < 520, left = narrow ? 46 : 92, right = 10, laneH = narrow ? 58 : 66, gap = 10, top = 16;
+      const H = top + chs.length * (laneH + gap) + 26;
+      const x = scale(lo, hi, left, W - right);
+      const svg = s("svg", { width: W, height: H, viewBox: `0 0 ${W} ${H}`, class: "svg-chart wave", role: "img", "aria-label": v.title });
+      const bottom = top + chs.length * (laneH + gap) - gap;
+      (v.bands || []).forEach((b) => { svg.appendChild(s("rect", { x: x(b.from), y: top, width: x(b.to) - x(b.from), height: bottom - top, class: "wband" })); svg.appendChild(s("text", { x: x(b.from) + 3, y: top - 4, class: "axis-text" }, b.label)); });
+      if (v.keep) { svg.appendChild(s("rect", { x: x(v.keep[0]), y: top, width: x(v.keep[1]) - x(v.keep[0]), height: bottom - top, class: "wkeep" })); svg.appendChild(s("text", { x: x(v.keep[1]) - 3, y: top - 4, class: "axis-text", "text-anchor": "end" }, "se conserva")); }
+      chs.forEach((name, k) => {
+        const y0 = top + k * (laneH + gap), vals = ser.flatMap((se) => se.values[k]);
+        const vlo = Math.min(...vals), vhi = Math.max(...vals), m = (vhi - vlo) * 0.08 || 1, y = scale(vlo - m, vhi + m, y0 + laneH, y0);
+        svg.appendChild(s("rect", { x: left, y: y0, width: W - left - right, height: laneH, class: "plot-bg" }));
+        if (vlo < 0 && vhi > 0) svg.appendChild(s("line", { x1: left, x2: W - right, y1: y(0), y2: y(0), class: "zero" }));
+        ser.forEach((se) => {
+          const d = se.values[k].map((val, i) => `${i ? "L" : "M"}${x(tOf(se, i)).toFixed(1)},${y(val).toFixed(1)}`).join("");
+          svg.appendChild(s("path", { d, class: `wl ${se.role}` }));
+        });
+        svg.appendChild(s("text", { x: 4, y: y0 + 15, class: "stage-label" }, name));
+        if (!narrow) svg.appendChild(s("text", { x: 4, y: y0 + 30, class: "axis-text" }, v.groups ? v.groups[k] : ""));
+        svg.appendChild(s("text", { x: 4, y: y0 + (narrow ? 30 : 45), class: "axis-text" }, `${fmt(vhi - vlo, 3)} ${v.unit}`));
+      });
+      (v.marks || []).forEach((mk) => { svg.appendChild(s("line", { x1: x(mk.t), x2: x(mk.t), y1: top - 6, y2: bottom, class: "wmark" })); svg.appendChild(s("text", { x: x(mk.t) - 3, y: H - 4, class: "axis-text", "text-anchor": "end" }, `${mk.label} (0 ms)`)); });
+      const span = hi - lo, stepT = span > 600 ? 100 : 50;
+      for (let t = Math.ceil(lo / stepT) * stepT; t < hi - 1e-9; t += stepT) if (!narrow || t % 200 === 0) svg.appendChild(s("text", { x: x(t), y: bottom + 14, class: "axis-text", "text-anchor": "middle" }, String(t)));
+      svg.appendChild(s("text", { x: left, y: H - 4, class: "axis-text" }, clip("ms respecto al onset · escala vertical propia de cada canal", Math.floor((W - left - 4) / 6))));
+      const cross = s("line", { y1: top, y2: bottom, class: "crosshair", visibility: "hidden" });
+      svg.appendChild(cross);
+      const overlay = s("rect", { x: left, y: top, width: W - left - right, height: bottom - top, class: "overlay" });
+      overlay.addEventListener("pointermove", (ev) => {
+        const r = svg.getBoundingClientRect(), t = Math.max(lo, Math.min(hi - 1000 / v.fs, Math.round(lo + (ev.clientX - r.left - left) / (W - left - right) * (hi - lo))));
+        cross.setAttribute("x1", x(t)); cross.setAttribute("x2", x(t)); cross.setAttribute("visibility", "visible");
+        showTip(ev, `${t} ms`, chs.flatMap((name, k) => ser.map((se) => { const val = valueAt(se, k, t); return [`${name} · ${se.name}`, val === null ? "—" : `${fmt(val, 5)} ${v.unit}`, color(se)]; })));
+      });
+      overlay.addEventListener("pointerleave", () => { cross.setAttribute("visibility", "hidden"); hideTip(); });
+      svg.appendChild(overlay);
+      return svg;
+    });
+    const times = [-700, -600, -500, -400, -250, -1].filter((t) => t >= lo && t < hi);
+    fig.appendChild(more("Ver los datos en tabla", [table(["canal", "serie", ...times.map((t) => `${t} ms`)],
+      chs.flatMap((name, k) => ser.map((se) => [name, se.name, ...times.map((t) => { const val = valueAt(se, k, t); return val === null ? "—" : fmt(val, 6); })])), esc)], false, "more chart-table"));
+    if (v.caption) fig.appendChild(h("p", { class: "chart-caption" }, md(v.caption)));
+    return fig;
+  }
+
+  // ---- spectrum: frequency representation, or a verified "not in this branch"
+  function spectrumVisual(v) {
+    const fig = vshell(v);
+    const flow = h("div", { class: "spec-flow", "aria-label": "Camino de la señal en esta rama" });
+    v.path.concat(["modelo"]).forEach((p, i) => { if (i) flow.appendChild(h("span", { class: "spec-arrow", "aria-hidden": "true" }, "→")); flow.appendChild(h("span", { class: "spec-step" + (i === v.path.length ? " end" : "") }, esc(p))); });
+    fig.appendChild(flow);
+    if (!v.applicable) {
+      const no = h("div", { class: "spec-absent" });
+      no.appendChild(h("span", { class: "spec-no" }, "No se ejecuta en EXP-0002:"));
+      v.absent.forEach((a) => no.appendChild(h("del", { class: "spec-step off" }, esc(a))));
+      fig.appendChild(no);
+    }
+    fig.appendChild(h("dl", { class: "kv spec-facts" }, v.facts.map(([k, val]) => `<dt>${esc(k)}</dt><dd>${md(val)}</dd>`).join("")));
+    if (v.caption) fig.appendChild(h("p", { class: "chart-caption" }, md(v.caption)));
+    return fig;
+  }
+
+  // ---- figure: static image under figures/ (light and dark versions, swapped with the page theme)
+  const isDark = () => document.documentElement.dataset.theme === "dark" || (!document.documentElement.dataset.theme && matchMedia("(prefers-color-scheme: dark)").matches);
+  function themedImages() { $$("img[data-dark]").forEach((im) => { const want = isDark() ? im.dataset.dark : im.dataset.light; if (im.getAttribute("src") !== want) im.setAttribute("src", want); }); }
+  function figureVisual(f) {
+    const fig = vshell(f);
+    fig.appendChild(add(h("div", { class: "fig-plate" }), h("img", { src: f.src_dark && isDark() ? f.src_dark : f.src, "data-light": f.src, "data-dark": f.src_dark || null,
+      alt: f.alt || f.caption || "", loading: "lazy", decoding: "async" })));
+    if (f.caption) fig.appendChild(h("p", { class: "chart-caption" }, md(f.caption)));
+    return fig;
+  }
+
+  // ---- schema: clickable flow; each node opens its code and its real parameters
+  function schemaVisual(v, st) {
+    const S = SH.schemas && SH.schemas[v.ref];
+    if (!S) return null;
+    const fig = vshell(v);
+    fig.dataset.schema = v.ref;
+    const ui = keepUi({ variant: v.variant || (S.variants ? S.variants[0].id : null), sel: v.focus });
+    const nodeOf = Object.fromEntries(S.nodes.map((n) => [n.id, n]));
+    const variant = () => (S.variants || []).find((x) => x.id === ui.variant) || null;
+    const isOff = (n) => !!(n.branch && variant() && !variant().branches.includes(n.branch));
+    let chips = null, note = null;
+    if (S.variants) {
+      chips = h("div", { class: "chips", role: "radiogroup", "aria-label": S.variant_label || "Variante" });
+      chips.appendChild(h("span", { class: "chips-label" }, esc(S.variant_label || "Variante")));
+      S.variants.forEach((x) => chips.appendChild(h("button", { type: "button", class: "chip", role: "radio", "data-variant": x.id, "aria-checked": String(x.id === ui.variant),
+        on: { click: () => { ui.variant = x.id; refresh(true); } } }, esc(x.label))));
+      note = h("p", { class: "schema-note" });
+      fig.append(chips, note);
+    }
+    const scroller = h("div", { class: "schema-scroll" }), host = h("div", { class: "chart-host" });
+    scroller.appendChild(host);
+    fig.appendChild(scroller);
+    const archWrap = h("div", { class: "arch-wrap" });
+    if (S.variants && S.variants.some((x) => x.arch)) fig.appendChild(archWrap);
+    const panel = h("div", { class: "schema-panel", "aria-live": "polite" });
+    fig.appendChild(panel);
+    const archPart = () => { const A = variant() && variant().arch, id = String(ui.sel).startsWith("arch:") ? ui.sel.slice(5) : null;
+      return A && id ? (id === "hp" ? A.hp : A.parts.find((x) => x.id === id)) || null : null; };
+    function pickArch(id) { ui.sel = `arch:${id}`; refresh(false); }
+    if (S.caption) fig.appendChild(h("p", { class: "chart-caption" }, md(S.caption)));
+    let svgEl = null;
+    function draw(W0) {
+      const W = Math.max(W0, S.min_width || 0), pad = 6, bandGap = S.bands ? 18 : 0;
+      const colW = (W - 2 * pad) / S.cols, rowH = 62, nw = Math.min(152, colW - 20), nh = 44;
+      const bandsBefore = (r) => (S.bands || []).filter((b) => b.from <= r).length;
+      const yRow = (r) => 6 + r * rowH + bandsBefore(r) * bandGap;
+      const H = yRow(S.rows - 1) + rowH + 6;
+      const P = {};
+      S.nodes.forEach((n) => { P[n.id] = { x: pad + n.col * colW + (colW - nw) / 2, y: yRow(n.row) + (rowH - nh) / 2, w: nw, h: nh }; });
+      const svg = s("svg", { width: W, height: H, viewBox: `0 0 ${W} ${H}`, class: "schema", role: "group", "aria-label": v.title });
+      const defs = s("defs"), mk = s("marker", { id: `sah-${v.ref}`, viewBox: "0 0 10 10", refX: "9", refY: "5", markerWidth: "6.5", markerHeight: "6.5", orient: "auto-start-reverse" });
+      mk.appendChild(s("path", { d: "M0,0 L10,5 L0,10 z", class: "sah" }));
+      defs.appendChild(mk); svg.appendChild(defs);
+      (S.bands || []).forEach((b) => {
+        const y1 = yRow(b.from) - bandGap + 2, y2 = yRow(b.to) + rowH;
+        svg.appendChild(s("rect", { x: 1, y: y1, width: W - 2, height: y2 - y1, rx: 10, class: `sband ${b.cls}` }));
+        svg.appendChild(s("text", { x: 10, y: y1 + 13, class: `sband-label ${b.cls}` }, b.label));
+      });
+      S.edges.forEach((e) => {
+        const a = P[e.from], c = P[e.to], off = (e.branch && variant() && !variant().branches.includes(e.branch));
+        let d, lx, ly;
+        if (nodeOf[e.from].col === nodeOf[e.to].col) {
+          const down = c.y > a.y, x1 = a.x + a.w / 2, y1 = down ? a.y + a.h : a.y, y2 = down ? c.y - 2 : c.y + c.h + 2;
+          d = `M${x1},${y1} L${x1},${y2}`; lx = x1 + 4; ly = (y1 + y2) / 2;
+        } else {
+          const x1 = a.x + a.w, y1 = a.y + a.h / 2, x2 = c.x - 2, y2 = c.y + c.h / 2, mx = (x1 + x2) / 2;
+          d = `M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}`; lx = mx; ly = (y1 + y2) / 2 - 4;
+        }
+        svg.appendChild(s("path", { d, class: "sedge" + (e.cross ? " cross" : "") + (off ? " off" : ""), "marker-end": `url(#sah-${v.ref})`, "data-from": e.from, "data-to": e.to }));
+        if (e.label && !off) svg.appendChild(s("text", { x: lx, y: ly, class: "sedge-label", "text-anchor": "middle" }, e.label));
+      });
+      S.nodes.forEach((n) => {
+        const p = P[n.id], sub = (variant() && variant().subs && variant().subs[n.id]) || n.sub || "";
+        const g = s("g", { class: `snode ${n.role}` + (n.id === v.focus ? " here" : "") + (n.id === ui.sel ? " sel" : "") + (isOff(n) ? " off" : ""), tabindex: "0", role: "button", "data-node": n.id,
+          "aria-pressed": String(n.id === ui.sel), "aria-label": `${n.label}${sub ? ` (${sub})` : ""}${isOff(n) ? ", no aplica a este modelo" : ""}: ver código` });
+        g.appendChild(s("rect", { x: p.x, y: p.y, width: p.w, height: p.h, rx: n.role === "data" ? 14 : 8, class: "sbox" }));
+        if (n.role === "artifact") g.appendChild(s("path", { d: `M${p.x + p.w - 12},${p.y} L${p.x + p.w},${p.y + 12}`, class: "sfold" }));
+        const maxc = Math.floor((p.w - 14) / 6.4);
+        g.appendChild(s("text", { x: p.x + 9, y: p.y + 18, class: "slabel" }, clip(n.label, maxc + 2)));
+        g.appendChild(s("text", { x: p.x + 9, y: p.y + 34, class: "ssub" }, clip(sub, maxc)));
+        if (n.id === v.focus) g.appendChild(s("circle", { cx: p.x + p.w - 8, cy: p.y + p.h - 8, r: 3.5, class: "shere" }));
+        const pick = () => { ui.sel = n.id; refresh(false); };
+        g.addEventListener("click", pick);
+        g.addEventListener("keydown", (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); pick(); } });
+        g.addEventListener("pointermove", (ev) => showTip(ev, n.label, [["", sub], ["", isOff(n) ? "no aplica a este modelo" : "pulsa para ver el código"]]));
+        g.addEventListener("pointerleave", hideTip);
+        svg.appendChild(g);
+      });
+      svgEl = svg;
+      return svg;
+    }
+    const entry = mount(host, draw);
+    function renderPanel() {
+      const n = nodeOf[ui.sel], ap = archPart();
+      panel.innerHTML = "";
+      if (ap) {
+        panel.appendChild(h("div", { class: "sp-head" }, `<b>${esc(ap.label)}</b> <code>${esc(ap.sub)}</code> <span class="badge ok">arquitectura · ${esc(variant().label)}</span>`));
+        if (ap.desc) panel.appendChild(h("p", { class: "sp-desc" }, md(ap.desc)));
+        if (ap.params.length) panel.appendChild(add(h("div", { class: "sp-params" }), h("div", { class: "sp-params-title" }, `Parámetros efectivos · ${esc(variant().label)}`),
+          table(["parámetro", "valor", "origen"], ap.params, esc)));
+        panel.appendChild(codeBlock(ap.code));
+        if (ap.step && ap.step !== st.id && D.steps[ap.step]) panel.appendChild(btn(`Ir al paso: ${esc(D.steps[ap.step].title)} →`, () => selectStep(ap.step, { from: "dep" }), "btn btn-small btn-accent", { "data-goto": ap.step }));
+        return;
+      }
+      if (!n) return;
+      const sub = (variant() && variant().subs && variant().subs[n.id]) || n.sub || "";
+      panel.appendChild(h("div", { class: "sp-head" }, `<b>${esc(n.label)}</b>${sub ? ` <code>${esc(sub)}</code>` : ""}` +
+        (isOff(n) ? ` <span class="badge bad">no aplica a ${esc(variant().label)}</span>` : "") + (n.id === v.focus ? ' <span class="badge ok">este paso</span>' : "")));
+      if (n.desc) panel.appendChild(h("p", { class: "sp-desc" }, md(n.desc)));
+      const params = (variant() && variant().params && variant().params[n.id]) || n.params || [];
+      if (params.length && !isOff(n)) {
+        const three = params.some((r) => r.length > 2);
+        panel.appendChild(add(h("div", { class: "sp-params" }), h("div", { class: "sp-params-title" }, variant() && variant().params && variant().params[n.id] ? `Parámetros registrados por el run · ${esc(variant().label)}` : "Valores registrados por el run"),
+          table(three ? ["parámetro", "valor", "origen"] : ["parámetro", "valor"], params, esc)));
+      }
+      if (n.code) panel.appendChild(codeBlock(n.code));
+      if (n.step && n.step !== st.id && D.steps[n.step]) panel.appendChild(btn(`Ir al paso: ${esc(D.steps[n.step].title)} →`, () => selectStep(n.step, { from: "dep" }), "btn btn-small btn-accent", { "data-goto": n.step }));
+    }
+    function refresh(full) {
+      if (chips) $$(".chip", chips).forEach((c) => c.setAttribute("aria-checked", String(c.dataset.variant === ui.variant)));
+      if (note) note.innerHTML = md(variant() ? variant().note : "");
+      if (full && String(ui.sel).startsWith("arch:") && !archPart()) ui.sel = v.focus;
+      if (full || !svgEl || !svgEl.isConnected) redraw(entry);
+      else $$(".snode", svgEl).forEach((g) => { const on = g.dataset.node === ui.sel; g.classList.toggle("sel", on); g.setAttribute("aria-pressed", String(on)); });
+      const A = variant() && variant().arch;
+      if (A && (full || !archWrap.firstChild)) { archWrap.innerHTML = ""; archWrap.appendChild(archVisual(A, variant().id, ui, pickArch)); }
+      $$(".apart", archWrap).forEach((g) => { const on = `arch:${g.dataset.part}` === ui.sel; g.classList.toggle("sel", on); g.setAttribute("aria-pressed", String(on)); });
+      renderPanel();
+    }
+    refresh(false);
+    return fig;
+  }
+
+
+  // ---- continuous run: real EDF signal of four channels + every events.tsv mark + the window cut around each event
+  const CLS_VAR = (lab) => (lab === "left_button" ? "var(--cls-left)" : lab === "right_button" ? "var(--cls-right)" : "var(--muted)");
+  const CLS_SHORT = { left_button: "izq.", right_button: "der." };
+  const shortTrial = (tid) => (tid.includes("#") ? "#" + tid.split("#").pop() : tid.split("_").pop());
+  function stripVisual(fig) { // a waveform figure re-used inside another visual: no header, not counted as a visual
+    const cap = fig.querySelector("figcaption");
+    if (cap) cap.remove();
+    fig.className = "sub-wave";
+    delete fig.dataset.kind;
+    delete fig.dataset.side;
+    return fig;
+  }
+  function continuousVisual(v) {
+    const C = SH[v.ref], fig = vshell(v), W8 = C.window;
+    fig.dataset.mode = "continuous";
+    const evs = C.events, wins = evs.filter((e) => e.trial);
+    const ui = keepUi({ sel: wins.length ? wins[0].trial : null });
+    const focusText = {
+      events: `Cada línea vertical es una fila de \`events.tsv\` (columna \`onset\`) colocada sobre la señal real; el color y la etiqueta dicen su \`response_type\`.`,
+      selection: `Se seleccionan las filas \`${C.event_kind}\` con \`response_type\` en {${C.labels.join(", ")}}: aquí ${evs.filter((e) => e.selected).length} de ${evs.length}. En toda la grabación, ${C.n_selected} de ${C.n_events}.`,
+      windows: `Alrededor de cada evento seleccionado se recorta [${W8.start_ms}, 0) ms: la franja de línea base [${W8.base_ms[0]}, ${W8.base_ms[1]}) ms y el tramo útil de ${-W8.keep_ms[0]} ms. Pulsa una marca para ampliar su ventana.`,
+    };
+    fig.appendChild(h("p", { class: "schema-note" }, md(focusText[v.focus] || "")));
+    const items = [["left_button", "var(--cls-left)", "line"], ["right_button", "var(--cls-right)", "dash"],
+      [`línea base [${W8.base_ms[0]}, ${W8.base_ms[1]}) ms`, "var(--series-2)", "bar"], [`tramo útil [${W8.keep_ms[0]}, 0) ms`, "var(--series-3)", "bar"]];
+    if (evs.some((e) => !e.selected)) items.push(["evento no seleccionado", "var(--muted)", "line"]);
+    fig.appendChild(legend(items));
+    const host = h("div", { class: "chart-host" });
+    fig.appendChild(host);
+    const zoom = h("div", { class: "cont-zoom", "aria-live": "polite" });
+    fig.appendChild(zoom);
+    const t0 = C.t_start, t1 = C.t_stop, n = C.values[0].length;
+    let svgEl = null;
+    const entry = mount(host, (W) => {
+      const narrow = W < 520, left = narrow ? 46 : 92, right = 10, laneH = narrow ? 50 : 60, gap = 8, top = 34;
+      const bottom = top + C.channels.length * (laneH + gap) - gap, H = bottom + 34;
+      const x = scale(t0, t1, left, W - right), xs = (on, msv) => x(on + msv / 1000);
+      const svg = s("svg", { width: W, height: H, viewBox: `0 0 ${W} ${H}`, class: `svg-chart wave cont focus-${v.focus}`, role: "group", "aria-label": v.title });
+      C.channels.forEach((_, k) => svg.appendChild(s("rect", { x: left, y: top + k * (laneH + gap), width: W - left - right, height: laneH, class: "plot-bg" })));
+      wins.forEach((e) => {
+        svg.appendChild(s("rect", { x: xs(e.onset, W8.base_ms[0]), y: top, width: Math.max(1, xs(e.onset, W8.base_ms[1]) - xs(e.onset, W8.base_ms[0])), height: bottom - top, class: "wband", "data-trial": e.trial }));
+        svg.appendChild(s("rect", { x: xs(e.onset, W8.keep_ms[0]), y: top, width: Math.max(1, xs(e.onset, W8.keep_ms[1]) - xs(e.onset, W8.keep_ms[0])), height: bottom - top, class: "wkeep", "data-trial": e.trial }));
+      });
+      const px = Math.max(1, Math.round(W - left - right)), per = n / px;
+      C.channels.forEach((name, k) => {
+        const y0 = top + k * (laneH + gap), vals = C.values[k];
+        let vlo = Infinity, vhi = -Infinity;
+        for (const val of vals) { if (val < vlo) vlo = val; if (val > vhi) vhi = val; }
+        const m = (vhi - vlo) * 0.06 || 1, y = scale(vlo - m, vhi + m, y0 + laneH, y0);
+        let d = ""; // min / max of the samples under each pixel: crisp at any width, no sample hidden
+        for (let p = 0; p < px; p++) {
+          const a = Math.floor(p * per), b = Math.min(n, Math.max(a + 1, Math.floor((p + 1) * per)));
+          let lo = Infinity, hi = -Infinity;
+          for (let i = a; i < b; i++) { const val = vals[i]; if (val < lo) lo = val; if (val > hi) hi = val; }
+          if (lo === Infinity) continue;
+          const X = (left + p + 0.5).toFixed(1);
+          d += `${d ? "L" : "M"}${X},${y(hi).toFixed(1)}L${X},${y(lo).toFixed(1)}`;
+        }
+        svg.appendChild(s("path", { d, class: "wl after cont-line" }));
+        svg.appendChild(s("text", { x: 4, y: y0 + 14, class: "stage-label" }, name));
+        if (!narrow) svg.appendChild(s("text", { x: 4, y: y0 + 28, class: "axis-text" }, C.groups[k]));
+        svg.appendChild(s("text", { x: 4, y: y0 + (narrow ? 28 : 42), class: "axis-text" }, `${fmt(vhi - vlo, 3)} ${C.unit}`));
+      });
+      const tk = ticks(t0, t1, narrow ? 4 : 8);
+      tk.forEach((tv) => { svg.appendChild(s("line", { x1: x(tv), x2: x(tv), y1: bottom, y2: bottom + 4, class: "grid" })); svg.appendChild(s("text", { x: x(tv), y: bottom + 15, class: "axis-text", "text-anchor": "middle" }, fmt(tv, 5))); });
+      svg.appendChild(s("text", { x: left, y: H - 4, class: "axis-text" }, clip(narrow ? "s del run · escala propia por canal" : `s desde el inicio del run · ${fmt(C.fs, 4)} Hz para dibujar · escala vertical propia de cada canal`, Math.floor((W - left - 4) / 6))));
+      const cross = s("line", { y1: top, y2: bottom, class: "crosshair", visibility: "hidden" });
+      svg.appendChild(cross);
+      const overlay = s("rect", { x: left, y: top, width: W - left - right, height: bottom - top, class: "overlay" });
+      overlay.addEventListener("pointermove", (ev) => {
+        const r = svg.getBoundingClientRect(), i = Math.max(0, Math.min(n - 1, Math.round((ev.clientX - r.left - left) / (W - left - right) * (n - 1))));
+        const tt = t0 + i / C.fs, X = x(tt);
+        cross.setAttribute("x1", X); cross.setAttribute("x2", X); cross.setAttribute("visibility", "visible");
+        showTip(ev, `${fmt(tt, 6)} s del run`, C.channels.map((name, k) => [name, `${fmt(C.values[k][i], 5)} ${C.unit}`]));
+      });
+      overlay.addEventListener("pointerleave", () => { cross.setAttribute("visibility", "hidden"); hideTip(); });
+      svg.appendChild(overlay);
+      evs.forEach((e, j) => {
+        const X = x(e.onset), lab = e.response_type, has = !!e.trial;
+        const g = s("g", { class: `cev ${e.selected ? "sel" : "unsel"}${has ? " haswin" : ""}${has && e.trial === ui.sel ? " on" : ""}`, "data-ev": String(j), "data-trial": e.trial || "",
+          style: `--c:${e.selected ? CLS_VAR(lab) : "var(--muted)"}`, tabindex: has ? "0" : null, role: has ? "button" : null,
+          "aria-pressed": has ? String(e.trial === ui.sel) : null, "aria-label": `${e.trial_type} ${lab} en ${e.onset} s${has ? ": ampliar su ventana" : ""}` });
+        if (has) g.appendChild(s("rect", { x: xs(e.onset, W8.start_ms) - 5, y: top - 30, width: X - xs(e.onset, W8.start_ms) + 10, height: bottom - top + 30, class: "hit" }));
+        g.appendChild(s("line", { x1: X, x2: X, y1: top - 10, y2: bottom, class: "cmark" + (lab === "right_button" ? " dash" : "") }));
+        g.appendChild(s("text", { x: X, y: top - 14, class: "cev-label", "text-anchor": "middle" }, `${CLS_SHORT[lab] || lab}${has ? " " + shortTrial(e.trial) : ""}`));
+        const info = (ev) => showTip(ev, `${e.trial_type} · ${lab}`, [["onset", `${e.onset} s`], ["seleccionado", e.selected ? "sí" : "no"]].concat(has ? [["ensayo", e.trial], ["fila en trials/*.npz", String(e.row)], ["ventana", `[${fmt(e.onset + W8.start_ms / 1000, 6)}, ${e.onset}) s`]] : []));
+        g.addEventListener("pointermove", info);
+        g.addEventListener("pointerleave", hideTip);
+        if (has) {
+          const pick = () => { ui.sel = e.trial; refresh(); };
+          g.addEventListener("click", pick);
+          g.addEventListener("keydown", (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); pick(); } });
+        }
+        svg.appendChild(g);
+      });
+      svgEl = svg;
+      return svg;
+    });
+    function renderZoom() {
+      zoom.innerHTML = "";
+      const e = wins.find((w) => w.trial === ui.sel);
+      if (!e) return;
+      zoom.appendChild(h("div", { class: "cz-head" }, `<b>Ventana ampliada · ensayo ${esc(shortTrial(e.trial))}</b>` +
+        `<span class="cls-tag" style="--c:${CLS_VAR(e.response_type)}">${esc(e.response_type)}</span>` +
+        `<span class="muted">onset ${e.onset} s → muestra ${intEs(e.onset_sample)} · fila ${e.row} de <code>trials/&lt;grabación&gt;.npz</code> · ${intEs(C.zoom[e.trial][0].length)} muestras originales</span>`));
+      const inner = waveformVisual({ kind: "waveform", title: "", fs: C.zoom_fs, unit: C.unit, channels: C.channels, groups: C.groups, marks: [{ t: 0, label: "onset" }],
+        series: [{ name: `ventana del ensayo ${shortTrial(e.trial)}`, role: "after", t0: W8.start_ms, values: C.zoom[e.trial] }],
+        bands: [{ from: W8.base_ms[0], to: W8.base_ms[1], label: "línea base" }], keep: W8.keep_ms });
+      zoom.appendChild(stripVisual(inner));
+    }
+    function refresh() {
+      if (svgEl && svgEl.isConnected) $$(".cev.haswin", svgEl).forEach((g) => { const on = g.dataset.trial === ui.sel; g.classList.toggle("on", on); g.setAttribute("aria-pressed", String(on)); });
+      else redraw(entry);
+      renderZoom();
+    }
+    renderZoom();
+    fig.appendChild(more("Ver los eventos del tramo en tabla", [table(["onset (s)", "trial_type", "response_type", "seleccionado", "ensayo", "fila npz", "ventana (s)"],
+      evs.map((e) => [String(e.onset), e.trial_type, e.response_type, e.selected ? "sí" : "no", e.trial ? shortTrial(e.trial) : "—", e.trial ? String(e.row) : "—",
+        e.trial ? `[${fmt(e.onset + W8.start_ms / 1000, 6)}, ${e.onset})` : "—"]), esc)], false, "more chart-table"));
+    if (v.caption) fig.appendChild(h("p", { class: "chart-caption" }, md(v.caption)));
+    return fig;
+  }
+
+  // ---- chained comparator: the same trial and channels through the five preprocessing stages
+  function chainVisual(v, st) {
+    const C = SH[v.ref], S = C.stages, fig = vshell(v);
+    fig.dataset.mode = "chain";
+    const ui = keepUi({ k: Math.max(0, S.findIndex((x) => x.id === v.focus)) });
+    const chain = h("div", { class: "chain", role: "radiogroup", "aria-label": "Etapa del preprocesado" });
+    S.forEach((x, i) => {
+      if (i) chain.appendChild(h("span", { class: "chain-arrow", "aria-hidden": "true" }, "→"));
+      chain.appendChild(h("button", { type: "button", class: "chain-step" + (x.id === v.focus ? " here" : ""), role: "radio", "data-stage": x.id, "aria-checked": "false", title: x.op,
+        on: { click: () => { ui.k = i; refresh(); }, keydown: (ev) => {
+          const d = ev.key === "ArrowRight" ? 1 : ev.key === "ArrowLeft" ? -1 : 0;
+          if (d) { ev.preventDefault(); ui.k = (ui.k + d + S.length) % S.length; refresh(); const b = $(`.chain-step[data-stage="${S[ui.k].id}"]`, chain); if (b) b.focus(); }
+        } } }, `<b>${x.n}.</b> ${esc(x.name)} <small>${esc(x.unit)}</small>`));
+    });
+    const info = h("div", { class: "chain-info" }), plot = h("div", { class: "chain-plot" });
+    fig.append(chain, info, plot);
+    function refresh() {
+      const cur = S[ui.k], prev = ui.k ? S[ui.k - 1] : null, overlay = !!prev && prev.unit === cur.unit;
+      $$(".chain-step", chain).forEach((b) => b.setAttribute("aria-checked", String(b.dataset.stage === cur.id)));
+      info.innerHTML = "";
+      info.appendChild(h("div", { class: "ci-head" }, `<b>${cur.n}. ${esc(cur.name)}</b> <span class="muted">operación</span> <code>${esc(cur.op)}</code> <span class="muted">archivo</span> <code>${esc(cur.source)}</code>`));
+      info.appendChild(h("p", { class: "ci-note" }, overlay ? `En gris, la etapa ${prev.n} (${esc(prev.name)}) sobre el mismo eje: lo que cambia es exactamente lo que hace esta operación.`
+        : prev ? `La etapa ${prev.n} está en ${esc(prev.unit)} y esta en ${esc(cur.unit)}: no se superponen. Los valores salen de aplicar μ y σ de entrenamiento (tabla de abajo).` : "Primera etapa: la ventana tal como se leyó del EDF."));
+      if (cur.params) info.appendChild(add(h("div", { class: "sp-params" }), h("div", { class: "ci-title" }, "μ y σ de entrenamiento de estos canales, leídas de zscore/fold-00/fit.json"), table(["canal", "μ_train (µV)", "σ_train (µV)"], cur.params.map((r) => r.map(String)), esc)));
+      if (cur.step !== st.id && D.steps[cur.step]) info.appendChild(btn(`Ir al paso de esta etapa: ${esc(D.steps[cur.step].title)} →`, () => selectStep(cur.step, { from: "dep" }), "btn btn-small btn-accent", { "data-goto": cur.step }));
+      plot.innerHTML = "";
+      const series = (overlay ? [{ ...prev, role: "before", name: `${prev.n}. ${prev.name}` }] : []).concat([{ ...cur, role: "after", name: `${cur.n}. ${cur.name}` }]);
+      plot.appendChild(stripVisual(waveformVisual({ kind: "waveform", title: "", fs: C.fs, unit: cur.unit, channels: C.channels, groups: C.groups, range: [S[0].t0, 0],
+        marks: [{ t: 0, label: "onset" }], series, bands: cur.bands || [], keep: cur.keep || (cur.id === "z" ? [S[3].t0, 0] : null) })));
+    }
+    refresh();
+    if (v.caption) fig.appendChild(h("p", { class: "chart-caption" }, md(v.caption)));
+    return fig;
+  }
+
+  // ---- hierarchy: days → runs → trials → train / test, for the block chosen
+  function hierarchyVisual(v) {
+    const Hd = SH[v.ref], fig = vshell(v), days = Hd.days, byName = Object.fromEntries(days.map((d) => [d.name, d]));
+    fig.dataset.mode = "hierarchy";
+    const tms = (x) => Date.parse(x), NAME = { train: "entrenamiento", test: "prueba", future: "posterior (no usado)" };
+    const ui = keepUi({ b: 0, open: null });
+    const fold = () => Hd.folds[ui.b];
+    const sideOf = (name) => (fold().train.includes(name) ? "train" : fold().test.includes(name) ? "test" : "future");
+    const defaults = () => new Set([fold().train[fold().train.length - 1], fold().test[0]]);
+    if (!ui.open) ui.open = defaults();
+    const chips = h("div", { class: "chips", role: "radiogroup", "aria-label": "Bloque (fold)" });
+    chips.appendChild(h("span", { class: "chips-label" }, "Bloque"));
+    Hd.folds.forEach((f, k) => chips.appendChild(h("button", { type: "button", class: "chip", role: "radio", "data-block": String(k), "aria-checked": String(k === ui.b), title: `bloque ${f.block}`,
+      on: { click: () => { ui.b = k; ui.open = defaults(); refresh(); } } }, `fold-${String(k).padStart(2, "0")}`)));
+    const sum = h("p", { class: "schema-note hsum" });
+    const host = h("div", { class: "chart-host" });
+    const tableBox = h("div");
+    fig.append(chips, sum, legend([["entrenamiento", "var(--series-1)", "bar"], ["prueba", "var(--series-2)", "bar"], ["posterior: aún no usado en este bloque", "var(--muted)", "bar"]]), host, tableBox);
+    const totals = (names) => ({ days: names.length, runs: names.reduce((a, nm) => a + byName[nm].runs.length, 0), trials: names.reduce((a, nm) => a + byName[nm].n, 0) });
+    const date = (x) => x.slice(0, 10), clock = (x) => (x ? x.slice(11, 19) : "—");
+    function toggle(name) { if (ui.open.has(name)) ui.open.delete(name); else ui.open.add(name); redraw(entry); }
+    const entry = mount(host, (W) => {
+      const f = fold(), narrow = W < 600, pad = 6;
+      const svg = s("svg", { width: W, height: 100, class: "svg-chart hier", role: "group", "aria-label": v.title });
+      const defs = s("defs"), mk = s("marker", { id: "hah", viewBox: "0 0 10 10", refX: "9", refY: "5", markerWidth: "7", markerHeight: "7", orient: "auto-start-reverse" });
+      mk.appendChild(s("path", { d: "M0,0 L10,5 L0,10 z", class: "hah" })); defs.appendChild(mk); svg.appendChild(defs);
+      // level 1: the days on their real dates
+      svg.appendChild(s("text", { x: pad, y: 13, class: "hlevel" }, narrow ? "1 · Días en su fecha real" : "1 · Días (sesiones) en su fecha real · scans.tsv"));
+      const lo = tms(days[0].start), hi = tms(days[days.length - 1].start), padT = (hi - lo) * 0.02;
+      const x = scale(lo - padT, hi + padT, pad + 6, W - pad - 6), X = days.map((d) => x(tms(d.start)));
+      let gapMin = Infinity;
+      for (let i = 1; i < X.length; i++) gapMin = Math.min(gapMin, X[i] - X[i - 1]);
+      const bw = Math.max(3, Math.min(9, gapMin - 1)), barY = 44, barH = 24;
+      const lastTrain = byName[f.train[f.train.length - 1]], firstTest = byName[f.test[0]];
+      const xb = (x(tms(lastTrain.end)) + x(tms(firstTest.start))) / 2;
+      const trX = [X[days.indexOf(byName[f.train[0]])], X[days.indexOf(lastTrain)]], teX = [X[days.indexOf(firstTest)], X[days.indexOf(byName[f.test[f.test.length - 1]])]];
+      svg.appendChild(s("path", { d: `M${trX[0] - bw / 2},${barY - 6} v-4 H${trX[1] + bw / 2} v4`, class: "hbracket train" }));
+      svg.appendChild(s("path", { d: `M${teX[0] - bw / 2},${barY - 6} v-4 H${teX[1] + bw / 2} v4`, class: "hbracket test" }));
+      const tt = totals(f.train), te = totals(f.test);
+      svg.appendChild(s("text", { x: Math.min(xb - 6, Math.max(trX[0], (trX[0] + trX[1]) / 2 + 60)), y: barY - 14, class: "axis-text", "text-anchor": "end" }, `entrenamiento · ${tt.days} días`));
+      svg.appendChild(s("text", { x: Math.min(W - pad, Math.max(xb + 6, teX[0])), y: barY - 14, class: "axis-text", "text-anchor": W - xb < 90 ? "end" : "start" }, `prueba · ${te.days}`));
+      const months = [], d0 = new Date(lo); d0.setDate(1);
+      for (let d = new Date(d0); d.getTime() <= hi; d.setMonth(d.getMonth() + 1)) months.push(new Date(d));
+      const every = Math.ceil(months.length / Math.max(2, Math.floor((W - 2 * pad) / 64)));
+      months.forEach((mo, i) => { const mx = x(mo.getTime()); if (mx < pad || i % every) return; svg.appendChild(s("line", { x1: mx, x2: mx, y1: barY + barH + 2, y2: barY + barH + 6, class: "grid" })); svg.appendChild(s("text", { x: mx + 2, y: barY + barH + 17, class: "axis-text" }, mo.toLocaleDateString(fmtLocale(), { month: "short", year: "2-digit" }))); });
+      svg.appendChild(s("line", { x1: xb, x2: xb, y1: barY - 18, y2: barY + barH + 22, class: "hbound" }));
+      svg.appendChild(s("text", { x: xb, y: barY + barH + 33, class: "hbound-label", "text-anchor": xb < 80 ? "start" : xb > W - 80 ? "end" : "middle" }, narrow ? "frontera temporal" : "frontera temporal: pasado → entrenamiento | futuro → prueba"));
+      days.forEach((d, i) => {
+        const side = sideOf(d.name), open = ui.open.has(d.name);
+        const g = s("g", { class: `hday ${side}${open ? " open" : ""}`, "data-day": d.name, tabindex: "0", role: "button", "aria-pressed": String(open),
+          "aria-label": `${d.name}, ${date(d.start)}, ${NAME[side]}, ${d.runs.length} runs, ${d.n} ensayos: ${open ? "cerrar" : "abrir"} sus runs` });
+        const hw = Math.max(bw, Math.min(16, gapMin)) / 2 + 1;
+        g.appendChild(s("rect", { x: X[i] - hw, y: barY - 4, width: 2 * hw, height: barH + 8, class: "hit" }));
+        g.appendChild(s("rect", { x: X[i] - bw / 2, y: barY, width: bw, height: barH, rx: 1.5, class: "mark" }));
+        g.addEventListener("click", () => toggle(d.name));
+        g.addEventListener("keydown", (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); toggle(d.name); } });
+        const info = (ev) => showTip(ev, `ses-${d.name} · ${date(d.start)}`, [["lado", NAME[side]], ["runs", d.runs.map((r) => `${r.run} (${r.n})`).join(" · ")], ["ensayos", String(d.n)], ["", open ? "pulsa para cerrar" : "pulsa para abrir sus runs"]]);
+        g.addEventListener("pointermove", info); g.addEventListener("focus", info);
+        g.addEventListener("pointerleave", hideTip); g.addEventListener("blur", hideTip);
+        svg.appendChild(g);
+      });
+      // level 2: the open days with their runs, one column per side
+      let y = barY + barH + 52;
+      svg.appendChild(s("text", { x: pad, y, class: "hlevel" }, narrow ? "2 · Runs (pulsa un día para abrirlo)" : "2 · Runs de cada día abierto (pulsa un día de la línea para abrirlo o cerrarlo)"));
+      y += 12;
+      const sides = ["train", "test"].concat(days.some((d) => sideOf(d.name) === "future") ? ["future"] : []);
+      const gapC = 14, colW = narrow ? W - 2 * pad : (W - 2 * pad - gapC * (sides.length - 1)) / sides.length;
+      const cardH = (d) => 24 + d.runs.length * 19 + 22;
+      const maxRun = Math.max(...days.flatMap((d) => d.runs.map((r) => r.n)), 1);
+      const links = [], subsets = [];
+      const place = (side, c, startY) => {
+        const cx = narrow ? pad : pad + c * (colW + gapC), names = days.filter((d) => sideOf(d.name) === side).map((d) => d.name);
+        const open = names.filter((nm) => ui.open.has(nm)), rest = names.filter((nm) => !ui.open.has(nm));
+        let cy = startY;
+        const rail = cx + 7, inner = cx + 18, iw = colW - 18, joins = [];
+        svg.appendChild(s("text", { x: cx, y: cy + 11, class: `hcol-label ${side}` }, `${NAME[side]} · ${names.length} días`));
+        cy += 18;
+        open.forEach((nm) => {
+          const d = byName[nm], hgt = cardH(d), g = s("g", { class: `hcard ${side}`, "data-day": nm });
+          g.appendChild(s("rect", { x: inner, y: cy, width: iw, height: hgt, rx: 8, class: "hcard-box" }));
+          const head = s("g", { class: "hcard-head", tabindex: "0", role: "button", "aria-label": `cerrar ${nm}` });
+          head.appendChild(s("rect", { x: inner, y: cy, width: iw, height: 22, rx: 8, class: "hit" }));
+          head.appendChild(s("text", { x: inner + 8, y: cy + 15, class: "hcard-title" }, `ses-${nm} · ${date(d.start)}`));
+          head.appendChild(s("text", { x: inner + iw - 8, y: cy + 15, class: "hcard-x", "text-anchor": "end" }, "×"));
+          head.addEventListener("click", () => toggle(nm));
+          head.addEventListener("keydown", (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); toggle(nm); } });
+          g.appendChild(head);
+          const barX = inner + Math.min(150, iw * 0.52), barW = Math.max(30, inner + iw - 44 - barX);
+          d.runs.forEach((r, j) => {
+            const ry = cy + 24 + j * 19, rg = s("g", { class: "hrun", "data-run": r.run });
+            rg.appendChild(s("text", { x: inner + 10, y: ry + 13, class: "hrun-name" }, r.run));
+            rg.appendChild(s("text", { x: inner + 58, y: ry + 13, class: "axis-text" }, clock(r.acq)));
+            rg.appendChild(s("rect", { x: barX, y: ry + 5, width: Math.max(2, barW * r.n / maxRun), height: 9, rx: 2, class: "hrun-bar" }));
+            rg.appendChild(s("text", { x: barX + Math.max(2, barW * r.n / maxRun) + 4, y: ry + 13, class: "axis-text" }, String(r.n)));
+            rg.addEventListener("pointermove", (ev) => showTip(ev, `ses-${nm} · ${r.run}`, [["acq_time (scans.tsv)", r.acq || "—"], ["ensayos válidos", String(r.n)], ["lado", NAME[side]]]));
+            rg.addEventListener("pointerleave", hideTip);
+            g.appendChild(rg);
+          });
+          g.appendChild(s("text", { x: inner + 10, y: cy + hgt - 7, class: `hcard-foot ${side}` }, `día completo → ${NAME[side]} · ${d.n} ensayos`));
+          svg.appendChild(g);
+          joins.push(cy + 11);
+          links.push([X[days.indexOf(d)], barY + barH, inner + iw / 2, cy]);
+          cy += hgt + 8;
+        });
+        if (rest.length) {
+          const t = totals(rest), g = s("g", { class: `hghost ${side}` });
+          g.appendChild(s("rect", { x: inner, y: cy, width: iw, height: 30, rx: 8, class: "hcard-box" }));
+          g.appendChild(s("text", { x: inner + 10, y: cy + 19, class: "axis-text" }, `${open.length ? "+ " : ""}${t.days} días · ${t.runs} runs · ${intEs(t.trials)} ensayos${open.length ? " más" : ""}`));
+          svg.appendChild(g);
+          joins.push(cy + 15);
+          cy += 38;
+        }
+        return { side, cx, cy, rail, inner, iw, joins, names };
+      };
+      // level 3: the subsets of the block (wide: side by side, aligned; narrow: each side stacked under its days)
+      const subset = (c, sy) => {
+        const isSet = c.side !== "future", t = totals(c.names), sh = isSet ? 66 : 44;
+        if (c.joins.length) {
+          svg.appendChild(s("path", { d: `M${c.rail},${c.joins[0]} V${sy - 3}`, class: `hrail ${c.side}`, "marker-end": isSet ? "url(#hah)" : null }));
+          c.joins.forEach((jy) => svg.appendChild(s("path", { d: `M${c.rail},${jy} H${c.inner}`, class: `hrail ${c.side}` })));
+        }
+        const g = s("g", { class: isSet ? `hsubset ${c.side}` : `hunused`, "data-side": c.side, "data-n": String(isSet ? f[`n_${c.side}`] : t.trials) });
+        g.appendChild(s("rect", { x: c.cx, y: sy, width: c.inner + c.iw - c.cx, height: sh, rx: 10, class: "hsub-box" }));
+        if (isSet) {
+          const N = f[`n_${c.side}`];
+          g.appendChild(s("text", { x: c.cx + 10, y: sy + 18, class: "hsub-title" }, `Subconjunto de ${NAME[c.side]}`));
+          g.appendChild(s("text", { x: c.cx + 10, y: sy + 36, class: "hsub-n" }, `${intEs(N)} ensayos · forma (${intEs(N)}, ${Hd.channels}, ${Hd.samples})`));
+          g.appendChild(s("text", { x: c.cx + 10, y: sy + 54, class: "axis-text" }, `${t.days} días · ${t.runs} runs · fold-${String(ui.b).padStart(2, "0")}.json → ${c.side}`));
+        } else {
+          g.appendChild(s("text", { x: c.cx + 10, y: sy + 18, class: "hsub-title muted-t" }, "Fuera de este bloque"));
+          g.appendChild(s("text", { x: c.cx + 10, y: sy + 35, class: "axis-text" }, `${t.days} días posteriores: se usarán en bloques siguientes`));
+        }
+        svg.appendChild(g);
+        return sy + sh;
+      };
+      let yN = y;
+      if (narrow) {
+        sides.forEach((side, c) => { const col = place(side, c, yN); if (c === 0) svg.appendChild(s("text", { x: pad + 20, y: col.cy + 12, class: "hlevel" }, `3 · Subconjunto`)); yN = subset(col, col.cy + 18) + 22; });
+        yN -= 22;
+      } else {
+        const cols = sides.map((side, c) => place(side, c, y)), subY = Math.max(...cols.map((c) => c.cy)) + 30;
+        svg.appendChild(s("text", { x: pad + 20, y: subY - 12, class: "hlevel" }, `3 · Subconjuntos del bloque ${f.block}`));
+        cols.forEach((c) => { yN = Math.max(yN, subset(c, subY)); });
+      }
+      links.forEach(([x1, y1, x2, y2]) => svg.insertBefore(s("path", { d: `M${x1},${y1 + 2} C${x1},${(y1 + y2) / 2} ${x2},${(y1 + y2) / 2} ${x2},${y2}`, class: "hlink" }), svg.children[1]));
+      const H = yN + 8;
+      svg.setAttribute("height", H); svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+      return svg;
+    });
+    function refresh() {
+      const f = fold(), tr = totals(f.train), te = totals(f.test), fu = days.length - tr.days - te.days;
+      $$(".chip", chips).forEach((c) => c.setAttribute("aria-checked", String(+c.dataset.block === ui.b)));
+      sum.innerHTML = esc(`Bloque ${f.block}`).replace(/^/, "<b>").replace(/$/, "</b>") + esc(` · entrenamiento: ${tr.days} días, ${tr.runs} runs, ${intEs(f.n_train)} ensayos · prueba: ${te.days} días, ${te.runs} runs, ${intEs(f.n_test)} ensayos` +
+        (fu ? ` · ${fu} días posteriores sin usar` : " · último bloque: se usan todos los días"));
+      redraw(entry);
+      tableBox.innerHTML = "";
+      tableBox.appendChild(more("Ver los días del bloque en tabla", [table(["día", "fecha", "lado", "runs (hora · ensayos)", "ensayos"],
+        days.map((d) => [d.name, date(d.start), NAME[sideOf(d.name)], d.runs.map((r) => `${r.run} ${clock(r.acq)} · ${r.n}`).join(" | "), String(d.n)]), esc)], false, "more chart-table"));
+    }
+    refresh();
+    if (v.caption) fig.appendChild(h("p", { class: "chart-caption" }, md(v.caption)));
+    return fig;
+  }
+
+  // ---- b1: the BIDS dataset as an expandable tree (dataset → subjects → tasks → days → runs → the four files)
+  const fmtBytes = (b) => (b == null ? "—" : b >= 1e6 ? `${(b / 1e6).toLocaleString(fmtLocale(), { maximumFractionDigits: 1 })} MB`
+    : b >= 1e3 ? `${(b / 1e3).toLocaleString(fmtLocale(), { maximumFractionDigits: 1 })} kB` : `${b} B`);
+  function treeVisual(v) {
+    const B = SH[v.ref], fig = vshell(v), ds = B.dataset;
+    fig.dataset.mode = "tree";
+    const ui = keepUi({ open: new Set(["ds", `sub:${B.subject}`, `task:${B.subject}:${B.task}`]), days: new Set(B.defaults) });
+    const withTrials = B.days.filter((d) => d.trials).length;
+    fig.appendChild(h("p", { class: "schema-note" }, md(`Despliega cada nivel. EXP-0002 se queda con \`sub-${B.subject}\` y \`task-${B.task}\`: ${B.n_scope} runs en ${B.days.length} días, ` +
+      `${withTrials} de ellos con ensayos \`${B.event_kind}\` (${intEs(B.n_trials)} en total). Lo que queda fuera se muestra atenuado.`)));
+    fig.appendChild(legend([["entra en EXP-0002", "var(--accent)", "bar"], ["fuera del filtro", "var(--muted)", "bar"], ["left_button", "var(--cls-left)", "dot"], ["right_button", "var(--cls-right)", "dot"]]));
+    const root = h("div", { class: "btree", role: "tree", "aria-label": v.title });
+    fig.appendChild(root);
+    const bar = (n, of) => `<span class="bt-bar" aria-hidden="true"><i style="width:${Math.max(2, Math.round(100 * n / (of || 1)))}%"></i></span>`;
+    const clsDot = (lab) => `<span class="bt-cls" style="--c:${CLS_VAR(lab)}" aria-hidden="true"></span>`;
+    function node(key, level, lvl, headHtml, kids, cls = "") {
+      const open = ui.open.has(key), item = h("div", { class: `bt-node bt-${level}${cls ? " " + cls : ""}`, "data-key": key, "data-level": level, role: "treeitem", "aria-expanded": kids ? String(open) : null });
+      const head = h(kids ? "button" : "div", { type: kids ? "button" : null, class: "bt-head" + (kids ? "" : " leaf"), "aria-expanded": kids ? String(open) : null },
+        `<span class="bt-caret" aria-hidden="true">${kids ? "▸" : "•"}</span><span class="bt-lvl">${esc(lvl)}</span>${headHtml}`);
+      item.appendChild(head);
+      if (kids) {
+        const box = add(h("div", { class: "bt-kids", role: "group" }), kids());
+        box.hidden = !open;
+        head.addEventListener("click", () => {
+          const now = box.hidden; box.hidden = !now;
+          head.setAttribute("aria-expanded", String(now)); item.setAttribute("aria-expanded", String(now));
+          if (now) ui.open.add(key); else ui.open.delete(key);
+        });
+        item.appendChild(box);
+      }
+      return item;
+    }
+    const maxRuns = Math.max(...B.subjects.map((x) => x.n_runs));
+    root.appendChild(node("ds", "dataset", "1 · dataset",
+      `<span class="bt-name">${esc(ds.id)}</span><span class="bt-badge">BIDS ${esc(ds.bids)}</span><span class="bt-stats">${intEs(ds.n_subjects)} sujetos · ${ds.tasks.length} tareas · ` +
+      `${intEs(ds.n_sessions)} sesiones · ${intEs(ds.n_edf)} archivos .edf</span><span class="bt-desc">${esc(ds.name)}</span>`,
+      () => [h("p", { class: "bt-note" }, md(`Tareas: ${ds.tasks.map((t) => `\`${t}\``).join(", ")}. ` + (ds.not_read.length ? `Carpetas que el pipeline no lee: ${ds.not_read.map((t) => `\`${t}/\``).join(", ")}.` : "")))]
+        .concat(B.subjects.map((sj) => node(`sub:${sj.name}`, "subject", "2 · sujeto",
+          `<span class="bt-name">sub-${esc(sj.name)}</span><span class="bt-badge ${sj.selected ? "in" : "out"}">${sj.selected ? "seleccionado en EXP-0002" : "no incluido"}</span>` +
+          `<span class="bt-stats">${intEs(sj.n_days)} días · ${intEs(sj.n_runs)} runs${sj.species ? ` · ${esc(sj.species)}` : ""}${sj.sex ? `, ${esc(sj.sex)}` : ""}${sj.age ? `, ${esc(sj.age)} años` : ""}</span>${bar(sj.n_runs, maxRuns)}`,
+          () => sj.tasks.map((t) => node(`task:${sj.name}:${t.task}`, "task", "3 · tarea",
+            `<span class="bt-name">task-${esc(t.task)}</span><span class="bt-badge ${t.selected ? "in" : "out"}">${t.selected ? `filtro task-${esc(t.task)}` : "fuera del filtro"}</span>` +
+            `<span class="bt-stats">${intEs(t.n_days)} días · ${intEs(t.n_runs)} runs</span>${bar(t.n_runs, sj.n_runs)}`,
+            t.selected ? () => [daysLevel()] : null, t.selected ? "sel" : "off")), sj.selected ? "sel" : "off")))));
+
+    function daysLevel() {
+      const box = h("div", { class: "bt-daysbox" });
+      box.appendChild(h("div", { class: "bt-days-head" }, `<span class="bt-lvl">4 · días y runs</span><span class="bt-stats">${B.days.length} días con runs task-${esc(B.task)} · ` +
+        `${withTrials} aportan ensayos · pulsa un día para abrir sus runs</span>`));
+      const grid = h("div", { class: "bt-days", role: "group", "aria-label": "Días de registro" });
+      const cards = h("div", { class: "bt-cards", "aria-live": "polite" });
+      B.days.forEach((d) => {
+        const on = ui.days.has(d.name);
+        grid.appendChild(h("button", { type: "button", class: `bt-day ${d.trials ? "has" : "none"}`, "data-day": d.name, "aria-pressed": String(on),
+          title: `ses-${d.name} · ${d.date} · ${d.runs.filter((r) => r.selected).length} runs task-${B.task} · ${d.trials} ensayos`,
+          on: { click: () => { if (ui.days.has(d.name)) ui.days.delete(d.name); else ui.days.add(d.name); renderCards(); } } }, esc(d.name.replace(/^day/, ""))));
+      });
+      box.append(h("p", { class: "bt-note" }, md(`Número de día de cada sesión (\`ses-dayNN\`). Relleno: el día aporta ensayos; contorno: sus runs solo tienen eventos de otro tipo.`)), grid, cards);
+      function renderCards() {
+        $$(".bt-day", grid).forEach((b) => b.setAttribute("aria-pressed", String(ui.days.has(b.dataset.day))));
+        cards.innerHTML = "";
+        B.days.filter((d) => ui.days.has(d.name)).forEach((d) => cards.appendChild(dayCard(d)));
+      }
+      function dayCard(d) {
+        const sel = d.runs.filter((r) => r.selected), card = h("div", { class: "bt-daycard", "data-day": d.name });
+        const head = h("div", { class: "bt-dc-head" }, `<span class="bt-name">ses-${esc(d.name)}</span><span class="bt-stats">${esc(d.date)} · ${sel.length} runs task-${esc(B.task)}` +
+          `${d.runs.length > sel.length ? ` (+${d.runs.length - sel.length} de otras tareas)` : ""} · ${intEs(d.trials)} ensayos</span>`);
+        head.appendChild(btn("×", () => { ui.days.delete(d.name); renderCards(); }, "bt-close", { "aria-label": `cerrar ses-${d.name}`, "data-close": d.name }));
+        card.appendChild(head);
+        d.runs.forEach((r) => {
+          const ex = `sub-${B.subject}_ses-${d.name}_${r.key}` === B.recording;
+          const row = h("div", { class: `bt-run ${r.selected ? "sel" : "off"}${ex ? " example" : ""}`, "data-run": r.key });
+          const labs = Object.entries(r.by_label || {});
+          row.appendChild(h("div", { class: "bt-run-head" },
+            `<span class="bt-name">${esc(r.run)}</span><span class="bt-tk">task-${esc(r.task)}</span><span class="bt-time" title="acq_time en scans.tsv">${esc(r.acq ? r.acq.slice(11, 19) : "—")}</span>` +
+            `<span class="bt-stats">${r.dur_s.toLocaleString(fmtLocale())} s · ${r.n_signals} señales</span>` + (ex ? `<span class="bt-badge in">grabación de ejemplo</span>` : "")));
+          if (r.selected) {
+            row.appendChild(h("div", { class: "bt-ev" },
+              `<span>events.tsv: <b>${intEs(r.rows)}</b> filas</span><span><b>${intEs(r.kind_rows)}</b> <code>${esc(B.event_kind)}</code></span>` +
+              labs.map(([lab, n]) => `<span>${clsDot(lab)}${esc(CLS_SHORT[lab] || lab)} <b>${intEs(n)}</b></span>`).join("") +
+              `<span class="bt-trials">→ <b>${intEs(r.trials)}</b> ensayos en EXP-0002</span>`));
+            const files = h("ul", { class: "bt-files" });
+            r.files.forEach((fl) => files.appendChild(h("li", { class: "bt-file", "data-role": fl.role },
+              `<span class="bt-role">${esc(fl.role)}</span><code>${esc(fl.name)}</code><span class="bt-size">${esc(fmtBytes(fl.size))}</span>`)));
+            row.appendChild(files);
+          } else {
+            row.appendChild(h("div", { class: "bt-ev off" }, `events.tsv: ${intEs(r.rows)} filas · fuera del filtro <code>task-${esc(B.task)}</code>: no se abre`));
+          }
+          card.appendChild(row);
+        });
+        return card;
+      }
+      renderCards();
+      return box;
+    }
+    const tbl = B.days.map((d) => [`ses-${d.name}`, d.date, d.runs.filter((r) => r.selected).map((r) => `${r.run} ${r.acq ? r.acq.slice(11, 19) : "—"} · ${r.kind_rows} ev.`).join(" | "), String(d.trials)]);
+    fig.appendChild(more("Ver los días task-" + B.task + " en tabla", [table(["día", "fecha", "runs (hora · eventos)", "ensayos"], tbl, esc)], false, "more chart-table"));
+    if (v.caption) fig.appendChild(h("p", { class: "chart-caption" }, md(v.caption)));
+    return fig;
+  }
+
+  // ---- t4–t8: internal architecture of the model chosen in the schema (one diagram per family)
+  function wrapA(text, max, lines) { // like wrap, but never breaks inside a grouped number ("1 450 100")
+    return wrap(String(text).replace(/(\d) (?=\d{3}\b)/g, "$1\u00a0"), max, lines).map((t) => t.replace(/\u00a0/g, " "));
+  }
+  function rng(seed) { let x = (seed >>> 0) || 1; return () => ((x = (Math.imul(x, 1664525) + 1013904223) >>> 0) / 4294967296); }
+  const CLS2 = ["var(--cls-left)", "var(--cls-right)"];
+  function miniTree(out, cx, top, tw, th, r, cls = "") {
+    const y1 = top, y2 = top + th / 2, y3 = top + th, dx = tw / 4, dx2 = tw / 8;
+    const kids = [[cx - dx, y2], [cx + dx, y2]];
+    kids.forEach(([x, y]) => out.push(s("line", { x1: cx, y1, x2: x, y2: y, class: "g-edge" + cls })));
+    kids.forEach(([x, y]) => [[x - dx2, y3], [x + dx2, y3]].forEach(([lx, ly]) => {
+      out.push(s("line", { x1: x, y1: y, x2: lx, y2: ly, class: "g-edge" + cls }));
+      out.push(s("rect", { x: lx - 3, y: ly - 3, width: 6, height: 6, rx: 1, class: "g-leaf", style: `fill:${CLS2[r() < 0.5 ? 0 : 1]}` }));
+    }));
+    out.push(s("circle", { cx, cy: y1, r: 3.6, class: "g-split" }));
+    kids.forEach(([x, y]) => out.push(s("circle", { cx: x, cy: y, r: 3.2, class: "g-split" })));
+  }
+  const GLYPH = {
+    vector(p, x, y, w, H) {
+      const o = [], n = 24, cw = (w - 8) / n, r = rng(11);
+      for (let i = 0; i < n; i++) o.push(s("rect", { x: x + 4 + i * cw, y: y + H / 2 - 14, width: Math.max(1, cw - 1), height: 22, class: "g-cell", "fill-opacity": (0.2 + 0.8 * r()).toFixed(2) }));
+      o.push(s("text", { x: x + 4, y: y + H / 2 + 22, class: "g-t" }, "x₁"));
+      o.push(s("text", { x: x + w - 4, y: y + H / 2 + 22, class: "g-t", "text-anchor": "end" }, `x${intEs(p.data.n)}`));
+      return o;
+    },
+    neurons(p, x, y, w, H, ctx) {
+      const o = [], n = p.data.n, many = n > 7, shown = many ? 6 : n, cx = x + w * 0.5, r0 = 5.2, slots = shown + (many ? 1 : 0), gap = Math.min(8, (H - 28) / Math.max(1, slots - 1));
+      const ys = [], mid = y + 14 + (H - 28) / 2;
+      for (let i = 0; i < slots; i++) ys.push(mid + (i - (slots - 1) / 2) * gap);
+      const cy = many ? ys.filter((_, i) => i !== 3) : ys;
+      if (ctx.prevNeurons) cy.forEach((yy) => [0.25, 0.5, 0.75].forEach((f) => o.push(s("line", { x1: x, y1: y + H * f, x2: cx - r0, y2: yy, class: "g-wire" }))));
+      if (ctx.nextNeurons) cy.forEach((yy) => [0.25, 0.5, 0.75].forEach((f) => o.push(s("line", { x1: cx + r0, y1: yy, x2: x + w, y2: y + H * f, class: "g-wire" }))));
+      cy.forEach((yy) => o.push(s("circle", { cx, cy: yy, r: r0 - 1.6, class: "g-neuron" })));
+      if (many) o.push(s("text", { x: cx, y: ys[3] + 3, class: "g-t", "text-anchor": "middle" }, "⋮"));
+      o.push(s("text", { x: cx, y: y + 8, class: "g-t", "text-anchor": "middle" }, `${intEs(n)} ${n === 1 ? "neurona" : "neuronas"}`));
+      if (p.data.act) o.push(s("text", { x: cx, y: y + H - 1, class: "g-t", "text-anchor": "middle" }, p.data.act));
+      return o;
+    },
+    forest(p, x, y, w, H) {
+      const o = [], r = rng(5), T = 4, x0 = x + 14, tw = (w - 34) / T, ix = x + 4, iy = y + H / 2;
+      for (let t = 0; t < T; t++) {
+        const cx = x0 + tw * (t + 0.5);
+        o.push(s("line", { x1: ix, y1: iy, x2: cx, y2: y + 10, class: "g-wire" }));
+        miniTree(o, cx, y + 10, tw - 4, H - 24, r);
+      }
+      o.push(s("circle", { cx: ix, cy: iy, r: 3, class: "g-in" }));
+      o.push(s("text", { x: x + w - 2, y: y + H / 2 + 4, class: "g-t", "text-anchor": "end" }, "…"));
+      o.push(s("text", { x: x + w - 2, y: y + H - 1, class: "g-t", "text-anchor": "end" }, `×${intEs(p.data.n)}`));
+      return o;
+    },
+    boost(p, x, y, w, H) {
+      const o = [], r = rng(9), T = 3, tw = (w - 40) / T;
+      for (let t = 0; t < T; t++) {
+        const cx = x + 4 + tw * (t + 0.5);
+        miniTree(o, cx, y + 14, tw - 10, H - 30, r);
+        if (t < T - 1) o.push(s("text", { x: cx + tw / 2, y: y + H / 2 + 4, class: "g-t g-op", "text-anchor": "middle" }, "+"));
+      }
+      o.push(s("text", { x: x + 4, y: y + 8, class: "g-t" }, `η = ${p.data.lr} ·`));
+      o.push(s("text", { x: x + w - 2, y: y + H / 2 + 4, class: "g-t", "text-anchor": "end" }, `… ×${intEs(p.data.n)}`));
+      return o;
+    },
+    bins(p, x, y, w, H) {
+      const o = [], r = rng(3), n = 14, bw = (w - 12) / n;
+      for (let i = 0; i < n; i++) {
+        const hh = 6 + (H - 22) * Math.exp(-(((i - n / 2) / (n / 4)) ** 2)) * (0.75 + 0.25 * r());
+        o.push(s("rect", { x: x + 6 + i * bw, y: y + H - 10 - hh, width: bw - 1.5, height: hh, class: "g-cell", "fill-opacity": "0.55" }));
+      }
+      o.push(s("line", { x1: x + 4, x2: x + w - 4, y1: y + H - 10, y2: y + H - 10, class: "g-axis" }));
+      return o;
+    },
+    mean(p, x, y, w, H) {
+      const o = [], cx = x + w * 0.62, cy = y + H / 2;
+      [0.18, 0.39, 0.61, 0.82].forEach((f) => o.push(s("line", { x1: x + 4, y1: y + H * f, x2: cx - 14, y2: cy, class: "g-wire" })));
+      o.push(s("circle", { cx, cy, r: 15, class: "g-node" }));
+      o.push(s("text", { x: cx, y: cy + 4, class: "g-t g-op", "text-anchor": "middle" }, "Σ/N"));
+      return o;
+    },
+    sum(p, x, y, w, H) {
+      const o = [], cx = x + w * 0.6, cy = y + H / 2;
+      [0.25, 0.5, 0.75].forEach((f) => o.push(s("line", { x1: x + 4, y1: y + H * f, x2: cx - 14, y2: cy, class: "g-wire" })));
+      o.push(s("circle", { cx, cy, r: 15, class: "g-node" }));
+      o.push(s("text", { x: cx, y: cy + 5, class: "g-t g-op", "text-anchor": "middle" }, "Σ"));
+      return o;
+    },
+    sigmoid(p, x, y, w, H) {
+      const o = [], x0 = x + 10, x1 = x + w - 10, y0 = y + H - 8, y1 = y + 6;
+      o.push(s("line", { x1: x0, x2: x1, y1: y0, y2: y0, class: "g-axis" }), s("line", { x1: (x0 + x1) / 2, x2: (x0 + x1) / 2, y1: y0, y2: y1, class: "g-axis" }));
+      let d = "";
+      for (let i = 0; i <= 40; i++) { const t = -6 + 12 * i / 40, px = x0 + (x1 - x0) * i / 40, py = y0 - (y0 - y1) / (1 + Math.exp(-t)); d += `${i ? "L" : "M"}${px.toFixed(1)},${py.toFixed(1)}`; }
+      o.push(s("path", { d, class: "g-curve" }));
+      o.push(s("text", { x: x0, y: y1 + 8, class: "g-t" }, p.data.platt ? "σ(−(a·d+b))" : "σ"));
+      return o;
+    },
+    dot(p, x, y, w, H) {
+      const o = [], r = rng(13), n = 26, bw = (w - 12) / n, mid = y + H / 2;
+      for (let i = 0; i < n; i++) {
+        const v = (r() - 0.5) * (H - 18);
+        o.push(s("rect", { x: x + 6 + i * bw, y: v < 0 ? mid + v : mid, width: Math.max(1, bw - 1.2), height: Math.abs(v) + 0.5, class: "g-cell", style: `fill:${v < 0 ? CLS2[0] : CLS2[1]}`, "fill-opacity": "0.75" }));
+      }
+      o.push(s("line", { x1: x + 4, x2: x + w - 4, y1: mid, y2: mid, class: "g-axis" }));
+      o.push(s("text", { x: x + 4, y: y + 9, class: "g-t" }, "w"));
+      return o;
+    },
+    lda(p, x, y, w, H) {
+      const o = [], cy = y + H / 2;
+      [[x + w * 0.36, cy + 6, 0], [x + w * 0.62, cy - 6, 1]].forEach(([cx, yy, c]) => o.push(s("ellipse", { cx, cy: yy, rx: w * 0.2, ry: H * 0.22, transform: `rotate(-24 ${cx} ${yy})`, class: "g-blob", style: `stroke:${CLS2[c]};fill:${CLS2[c]}` })));
+      [[x + w * 0.36, cy + 6, 0], [x + w * 0.62, cy - 6, 1]].forEach(([cx, yy, c]) => o.push(s("circle", { cx, cy: yy, r: 2.6, style: `fill:${CLS2[c]}` })));
+      o.push(s("line", { x1: x + w * 0.42, y1: y + H - 3, x2: x + w * 0.56, y2: y + 3, class: "g-sep" }));
+      return o;
+    },
+    kernel(p, x, y, w, H) {
+      const o = [], cx = x + w / 2, cy = y + H / 2, sv = p.data.sv || [1, 1], tot = sv[0] + sv[1], n = 12;
+      for (let i = 0; i < n; i++) {
+        const a = (i / n) * 2 * Math.PI, px = cx + Math.cos(a) * (w * 0.36), py = cy + Math.sin(a) * (H * 0.4), c = i < Math.round(n * sv[0] / tot) ? 0 : 1;
+        o.push(s("line", { x1: cx, y1: cy, x2: px, y2: py, class: "g-wire" }));
+        o.push(s("circle", { cx: px, cy: py, r: 3.4, class: "g-sv", style: `fill:${CLS2[c]}` }));
+      }
+      o.push(s("rect", { x: cx - 4.5, y: cy - 4.5, width: 9, height: 9, transform: `rotate(45 ${cx} ${cy})`, class: "g-in" }));
+      return o;
+    },
+    gauss(p, x, y, w, H) {
+      const o = [], x0 = x + 6, x1 = x + w - 6, base = y + H - 8;
+      [[0.4, 0], [0.6, 1]].forEach(([m, c]) => {
+        let d = "";
+        for (let i = 0; i <= 40; i++) { const t = i / 40, px = x0 + (x1 - x0) * t, py = base - (H - 18) * Math.exp(-(((t - m) / 0.13) ** 2) / 2) * (c ? 0.92 : 1); d += `${i ? "L" : "M"}${px.toFixed(1)},${py.toFixed(1)}`; }
+        o.push(s("path", { d, class: "g-curve", style: `stroke:${CLS2[c]}` }));
+      });
+      o.push(s("line", { x1: x0, x2: x1, y1: base, y2: base, class: "g-axis" }));
+      o.push(s("text", { x: x0, y: y + 9, class: "g-t" }, "xⱼ | c"));
+      return o;
+    },
+    knn(p, x, y, w, H) {
+      const o = [], r = rng(21), qx = x + w * 0.5, qy = y + H * 0.5, R = Math.min(w, H) * 0.3;
+      for (let i = 0; i < 46; i++) {
+        const px = x + 6 + r() * (w - 12), py = y + 4 + r() * (H - 8), c = (px - x) / w + (r() - 0.5) * 0.5 > 0.5 ? 1 : 0;
+        o.push(s("circle", { cx: px, cy: py, r: 2.3, class: "g-pt", style: `fill:${CLS2[c]}` }));
+      }
+      o.push(s("circle", { cx: qx, cy: qy, r: R, class: "g-ring" }));
+      o.push(s("rect", { x: qx - 4.5, y: qy - 4.5, width: 9, height: 9, transform: `rotate(45 ${qx} ${qy})`, class: "g-in" }));
+      return o;
+    },
+    vote(p, x, y, w, H, ctx) {
+      const o = [], k = p.data.k, ex = ctx.example, cols = Math.min(10, k), rows = Math.ceil(k / cols), cs = Math.min(12, (w - 10) / cols - 2);
+      const left = ex ? Math.round(ex.p[ex.classes.indexOf("left_button")] * k) : Math.round(k / 2);
+      for (let i = 0; i < k; i++) {
+        const cx = x + 6 + (i % cols) * (cs + 2), cy = y + 6 + Math.floor(i / cols) * (cs + 2);
+        o.push(s("rect", { x: cx, y: cy, width: cs, height: cs, rx: 2, class: "g-cell", style: `fill:${CLS2[i < left ? 0 : 1]}` }));
+      }
+      if (ex) o.push(s("text", { x: x + 6, y: y + 6 + rows * (cs + 2) + 12, class: "g-t" }, `${ex.trial}: ${left} izq. · ${k - left} der.`));
+      return o;
+    },
+    train(p, x, y, w, H) {
+      const o = [], x0 = x + 8, x1 = x + w - 8, y0 = y + H - 8, y1 = y + 6;
+      o.push(s("line", { x1: x0, x2: x1, y1: y0, y2: y0, class: "g-axis" }), s("line", { x1: x0, x2: x0, y1: y0, y2: y1, class: "g-axis" }));
+      let d = "";
+      for (let i = 0; i <= 30; i++) { const t = i / 30, px = x0 + (x1 - x0) * t, py = y0 - 4 - (y0 - y1 - 6) * Math.exp(-4 * t); d += `${i ? "L" : "M"}${px.toFixed(1)},${py.toFixed(1)}`; }
+      o.push(s("path", { d, class: "g-curve" }));
+      o.push(s("text", { x: x1, y: y1 + 8, class: "g-t", "text-anchor": "end" }, "pérdida (esquema)"));
+      return o;
+    },
+    prob(p, x, y, w, H) {
+      const o = [], ex = p.data.example;
+      if (!ex) return o;
+      const bw = w - 70;
+      ex.classes.forEach((c, i) => {
+        const yy = y + 10 + i * 22, v = ex.p[i];
+        o.push(s("text", { x: x + 4, y: yy + 9, class: "g-t" }, CLS_SHORT[c] || c));
+        o.push(s("rect", { x: x + 30, y: yy, width: bw, height: 12, rx: 2, class: "g-track" }));
+        o.push(s("rect", { x: x + 30, y: yy, width: Math.max(1, bw * v), height: 12, rx: 2, class: "g-cell", style: `fill:${CLS_VAR(c)}` }));
+        o.push(s("text", { x: x + 34 + bw, y: yy + 10, class: "g-t" }, fmt(v, 3)));
+      });
+      o.push(s("text", { x: x + 4, y: y + H - 2, class: "g-t" }, `${ex.trial} → ${CLS_SHORT[ex.predicted] || ex.predicted}`));
+      return o;
+    },
+  };
+  function archVisual(A, model, ui, pick) {
+    const box = h("div", { class: "arch", "data-family": A.family, "data-model": model });
+    box.appendChild(h("div", { class: "arch-head" }, `<b>${esc(A.title)}</b><span class="muted">Pulsa una parte: su código y sus parámetros efectivos aparecen abajo. Los dibujos son esquemáticos; los números, los registrados por el run.</span>`));
+    const host = h("div", { class: "chart-host" });
+    box.appendChild(host);
+    const example = (A.parts.find((p) => p.id === "out") || { data: {} }).data.example;
+    mount(host, (W) => {
+      const parts = A.parts, gap = 28, minW = 176, pad = 3, gh = 66;
+      const k = Math.max(1, Math.min(parts.length, Math.floor((W - 2 * pad + gap) / (minW + gap))));
+      const sw = Math.min(230, (W - 2 * pad - (k - 1) * gap) / k), used = k * sw + (k - 1) * gap, x0 = pad + (W - 2 * pad - used) / 2;
+      const cpl = Math.max(16, Math.floor((sw - 16) / 5.9)), cplL = Math.max(12, Math.floor((sw - 16) / 7.4));
+      const lines = parts.map((p) => p.lines.flatMap((t) => wrapA(t, cpl, 4)));
+      const subs = parts.map((p) => wrapA(p.sub, cpl, 2)), top = 40 + (subs.some((x) => x.length > 1) ? 12 : 0);
+      const hOf = (i) => top + gh + 8 + lines[i].length * 13.5 + 6;
+      const rows = [];
+      for (let i = 0; i < parts.length; i += k) rows.push(parts.slice(i, i + k).map((_, j) => i + j));
+      const rowH = rows.map((r) => Math.max(...r.map(hOf))), rowGap = 34;
+      const pos = [];
+      let yy = 6;
+      rows.forEach((r, ri) => { r.forEach((i, j) => pos[i] = { x: x0 + j * (sw + gap), y: yy, h: rowH[ri] }); yy += rowH[ri] + rowGap; });
+      const hpLines = wrapA(A.hp.lines.join(" · "), Math.floor((used - 20) / 5.9), 6);
+      const hpY = yy - rowGap + 18, hpH = 38 + hpLines.length * 13.5, H = hpY + hpH + 4;
+      const svg = s("svg", { width: W, height: H, viewBox: `0 0 ${W} ${H}`, class: "archsvg", role: "group", "aria-label": A.title });
+      const defs = s("defs"), mk = s("marker", { id: `aah-${model}`, viewBox: "0 0 10 10", refX: "9", refY: "5", markerWidth: "6.5", markerHeight: "6.5", orient: "auto-start-reverse" });
+      mk.appendChild(s("path", { d: "M0,0 L10,5 L0,10 z", class: "aah" })); defs.appendChild(mk); svg.appendChild(defs);
+      for (let i = 0; i + 1 < parts.length; i++) {
+        const a = pos[i], b = pos[i + 1], ya = a.y + top + gh / 2;
+        let d;
+        if (Math.abs(a.y - b.y) < 1) d = `M${a.x + sw},${ya} L${b.x - 2},${b.y + top + gh / 2}`;
+        else { const yb = a.y + a.h + rowGap / 2; d = `M${a.x + sw / 2},${a.y + a.h} V${yb} H${b.x + sw / 2} V${b.y - 2}`; }
+        svg.appendChild(s("path", { d, class: "aedge", "marker-end": `url(#aah-${model})` }));
+      }
+      const group = (p, x, y, w, hh, inner) => {
+        const g = s("g", { class: "apart" + (ui.sel === `arch:${p.id}` ? " sel" : ""), "data-part": p.id, tabindex: "0", role: "button", "aria-pressed": String(ui.sel === `arch:${p.id}`),
+          "aria-label": `${p.label}: ${p.sub}. Ver su código y sus parámetros` });
+        g.appendChild(s("rect", { x, y, width: w, height: hh, rx: 9, class: "abox" }));
+        inner(g);
+        g.addEventListener("click", () => pick(p.id));
+        g.addEventListener("keydown", (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); pick(p.id); } });
+        svg.appendChild(g);
+      };
+      parts.forEach((p, i) => {
+        const P = pos[i], ctx = { prevNeurons: i > 0 && parts[i - 1].glyph === "neurons", nextNeurons: i + 1 < parts.length && parts[i + 1].glyph === "neurons", example };
+        group(p, P.x, P.y, sw, P.h, (g) => {
+          const lab = clip(p.label, cplL);
+          g.appendChild(s("text", { x: P.x + 9, y: P.y + 17, class: "alabel" }, lab));
+          subs[i].forEach((t, j) => g.appendChild(s("text", { x: P.x + 9, y: P.y + 32 + j * 12, class: "asub" }, t)));
+          add(g, (GLYPH[p.glyph] || (() => []))(p, P.x + 8, P.y + top, sw - 16, gh, ctx));
+          lines[i].forEach((t, j) => g.appendChild(s("text", { x: P.x + 9, y: P.y + top + gh + 18 + j * 13.5, class: "aline" }, t)));
+        });
+      });
+      group(A.hp, x0, hpY, used, hpH, (g) => {
+        g.appendChild(s("text", { x: x0 + 10, y: hpY + 17, class: "alabel" }, A.hp.label));
+        g.appendChild(s("text", { x: x0 + 10, y: hpY + 31, class: "asub" }, wrap(A.hp.sub, Math.floor((used - 20) / 5.9), 1)[0]));
+        hpLines.forEach((t, j) => g.appendChild(s("text", { x: x0 + 10, y: hpY + 48 + j * 13.5, class: "aline" }, t)));
+      });
+      return svg;
+    });
+    return box;
+  }
+
+  let VKEY = null, keepingUi = false;
+  const UI_KEEP = new Map();
+  function keepUi(init) { // the state of a visual (model, fold, selection) is reused when the page is redrawn in another language
+    if (!VKEY) return init;
+    if (keepingUi && UI_KEEP.has(VKEY)) return UI_KEEP.get(VKEY);
+    UI_KEEP.set(VKEY, init);
+    return init;
+  }
+  function visualBlock(v, st) {
+    if (v.kind === "table") return tableCard(v);
+    if (v.kind === "tensor") return tensorVisual(v);
+    if (v.kind === "waveform") return v.mode === "continuous" ? continuousVisual(v) : v.mode === "chain" ? chainVisual(v, st) : waveformVisual(v);
+    if (v.kind === "hierarchy") return v.mode === "tree" ? treeVisual(v) : hierarchyVisual(v);
+    if (v.kind === "spectrum") return spectrumVisual(v);
+    if (v.kind === "figure") return figureVisual(v);
+    if (v.kind === "schema") return schemaVisual(v, st);
+    return null;
+  }
+  const stepVisuals = (st) => (st.visuals || []).concat(st.figures || []).map((v, i) => [v, i])
+    .sort((a, b) => (SIDE_ORDER[a[0].side] ?? 1) - (SIDE_ORDER[b[0].side] ?? 1) || (a[0].kind === "schema" ? -1 : 0) - (b[0].kind === "schema" ? -1 : 0) || a[1] - b[1]).map((x) => x[0]);
+
+  const CHARTS = { folds: chartFolds, stages: chartStages, channels: chartChannels, metrics: chartMetrics, confusion: chartConfusion, shapes: chartShapes };
+
+  // ------------------------------------------------------------------ the flow diagram (overview and block lanes)
+  const counts = (b) => {
+    const st = b.paths.flatMap((p) => p.steps).map((x) => D.steps[x]);
+    return { steps: st.length, checks: st.reduce((a, x) => a + x.checks.length, 0), audit: st.filter((x) => x.audit).length };
+  };
+  function renderFlow(host) {
+    const W = Math.max(300, host.clientWidth || 1000), vertical = W < 760;
+    const n = D.blocks.length, gap = vertical ? 26 : 34;
+    const cw = vertical ? W - 2 : (W - gap * (n - 1)) / n, ch = vertical ? 92 : 178;
+    const H = vertical ? n * ch + (n - 1) * gap + 4 : ch + 6;
+    const svg = s("svg", { width: W, height: H, viewBox: `0 0 ${W} ${H}`, class: "flow", role: "list", "aria-label": "Los cinco bloques del pipeline, en orden de ejecución" });
+    const defs = s("defs");
+    const mk = s("marker", { id: "ah", viewBox: "0 0 10 10", refX: "8", refY: "5", markerWidth: "7", markerHeight: "7", orient: "auto-start-reverse" });
+    mk.appendChild(s("path", { d: "M0,0 L10,5 L0,10 z", class: "ah" }));
+    defs.appendChild(mk);
+    svg.appendChild(defs);
+    D.blocks.forEach((b, i) => {
+      const x = vertical ? 1 : i * (cw + gap), y = vertical ? i * (ch + gap) + 1 : 1;
+      const k = counts(b);
+      const g = s("g", { class: "fblock", role: "listitem", tabindex: "0", "data-block": b.id, "aria-label": `${i + 1}. ${b.title}: ${b.blurb}` });
+      g.appendChild(s("rect", { x, y, width: cw, height: ch, rx: 14, class: "card" }));
+      g.appendChild(s("circle", { cx: x + 24, cy: y + 24, r: 13, class: "num-bg" }));
+      g.appendChild(s("text", { x: x + 24, y: y + 29, class: "num", "text-anchor": "middle" }, String(i + 1)));
+      const maxc = Math.floor((cw - 26) / 6.5);
+      const tl = wrap(b.title, Math.floor((cw - 56) / 8.3), 2);
+      tl.forEach((t, j) => g.appendChild(s("text", { x: x + 46, y: y + 29 + j * 18, class: "ftitle" }, t)));
+      if (!vertical) {
+        wrap(b.blurb, maxc, 5).forEach((t, j) => g.appendChild(s("text", { x: x + 14, y: y + 30 + tl.length * 18 + 10 + j * 16, class: "fblurb" }, t)));
+      } else {
+        wrap(b.blurb, Math.floor((cw - 60) / 6.5), 2).forEach((t, j) => g.appendChild(s("text", { x: x + 46, y: y + 29 + tl.length * 18 + 4 + j * 15, class: "fblurb" }, t)));
+      }
+      g.appendChild(s("text", { x: x + (vertical ? cw - 12 : 14), y: y + ch - 14, class: "fmeta", "text-anchor": vertical ? "end" : "start" },
+        `${k.steps} pasos · ✓ ${k.checks} comprobaciones`));
+      const open = () => openBlock(b.id);
+      g.addEventListener("click", open);
+      g.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(); } });
+      svg.appendChild(g);
+      if (i < n - 1) {
+        const p = vertical ? `M${W / 2},${y + ch + 2} L${W / 2},${y + ch + gap - 3}` : `M${x + cw + 3},${y + ch / 2} L${x + cw + gap - 3},${y + ch / 2}`;
+        svg.appendChild(s("path", { d: p, class: "flow-arrow", "marker-end": "url(#ah)" }));
+      }
+    });
+    return svg;
+  }
+
+  function renderLanes(b, host) {
+    const W = Math.max(300, host.clientWidth || 1000), narrow = W < 700;
+    const maxSteps = Math.max(...b.paths.map((p) => p.steps.length));
+    const labelW = narrow ? 0 : 200, gap = narrow ? 0 : 30, nh = narrow ? 46 : 62, laneGap = narrow ? 34 : 22;
+    const nw = narrow ? W - 34 : Math.min(210, (W - labelW - gap * (maxSteps - 1) - 4) / maxSteps);
+    const pos = {};
+    let y = 4;
+    const lanes = b.paths.map((p) => {
+      const lane = { p, y };
+      if (narrow) {
+        y += 22;
+        p.steps.forEach((sid, k) => { pos[sid] = { x: 2, y: y + k * (nh + 14), w: nw, h: nh }; });
+        y += p.steps.length * (nh + 14) - 14 + laneGap;
+      } else {
+        p.steps.forEach((sid, k) => { pos[sid] = { x: labelW + k * (nw + gap), y, w: nw, h: nh }; });
+        y += nh + laneGap;
+      }
+      return lane;
+    });
+    const H = y - laneGap + 6;
+    const svg = s("svg", { width: W, height: H, viewBox: `0 0 ${W} ${H}`, class: "lanes", role: "group", "aria-label": `Pasos del bloque ${b.title}` });
+    const defs = s("defs");
+    const mk = s("marker", { id: "ah2", viewBox: "0 0 10 10", refX: "8", refY: "5", markerWidth: "6", markerHeight: "6", orient: "auto-start-reverse" });
+    mk.appendChild(s("path", { d: "M0,0 L10,5 L0,10 z", class: "ah" }));
+    defs.appendChild(mk);
+    svg.appendChild(defs);
+    lanes.forEach((l, li) => {
+      if (li) svg.appendChild(s("line", { x1: 0, x2: W, y1: l.y - laneGap / 2, y2: l.y - laneGap / 2, class: "lane-sep" }));
+      if (narrow) svg.appendChild(s("text", { x: 2, y: l.y + 14, class: "lane-title" }, `${li + 1} · ${l.p.title}`));
+      else wrap(l.p.title, 24, 2).forEach((t, j) => svg.appendChild(s("text", { x: 0, y: l.y + nh / 2 + 5 + (j - 0.5 * (Math.min(2, wrap(l.p.title, 24, 2).length) - 1)) * 16, class: "lane-title" }, (j ? "" : `${li + 1} · `) + t)));
+    });
+    // in-lane arrows
+    b.paths.forEach((p) => p.steps.forEach((sid, k) => {
+      if (k === p.steps.length - 1) return;
+      const a = pos[sid], c = pos[p.steps[k + 1]];
+      const d = narrow ? `M${a.x + 24},${a.y + a.h + 1} L${c.x + 24},${c.y - 3}` : `M${a.x + a.w + 2},${a.y + a.h / 2} L${c.x - 3},${c.y + c.h / 2}`;
+      svg.appendChild(s("path", { d, class: "lane-arrow", "marker-end": "url(#ah2)", "data-from": sid }));
+    }));
+    // cross edges: inputs from other lanes of the same block
+    const xedges = [];
+    for (const p of b.paths) for (const sid of p.steps) for (const d of D.steps[sid].deps) {
+      if (!d.step || !pos[d.step] || d.step === sid) continue;
+      const sameLaneNext = b.paths.some((q) => { const i = q.steps.indexOf(d.step); return i >= 0 && q.steps[i + 1] === sid; });
+      if (sameLaneNext || xedges.some((e) => e.from === d.step && e.to === sid)) continue;
+      xedges.push({ from: d.step, to: sid });
+    }
+    const xg = s("g", { class: "xedges" });
+    xedges.forEach((e) => {
+      const a = pos[e.from], c = pos[e.to];
+      let d;
+      if (narrow) d = `M${a.x + a.w},${a.y + a.h / 2} C${a.x + a.w + 24},${a.y + a.h / 2} ${c.x + c.w + 24},${c.y + c.h / 2} ${c.x + c.w + 3},${c.y + c.h / 2}`;
+      else { const x1 = a.x + a.w / 2, y1 = a.y + (c.y > a.y ? a.h : 0), x2 = c.x + c.w / 2, y2 = c.y + (c.y > a.y ? 0 : c.h); const my = (y1 + y2) / 2; d = `M${x1},${y1} C${x1},${my} ${x2},${my} ${x2},${y2 + (c.y > a.y ? -3 : 3)}`; }
+      xg.appendChild(s("path", { d, class: "xedge", "data-from": e.from, "data-to": e.to, "marker-end": "url(#ah2)" }));
+    });
+    svg.appendChild(xg);
+    const routeSteps = state.route ? new Set(D.routes.find((r) => r.id === state.route).steps) : new Set();
+    const lightEdges = (sid, on) => $$(".xedge", svg).forEach((e) => e.classList.toggle("on", on && (e.dataset.from === sid || e.dataset.to === sid)));
+    for (const sid of Object.keys(pos)) {
+      const st = D.steps[sid], P = pos[sid];
+      const g = s("g", { class: "node" + (sid === state.step ? " active" : "") + (routeSteps.has(sid) ? " onroute" : "") + (st.audit ? " audit" : ""),
+        tabindex: "0", role: "button", "data-step": sid, "aria-label": `${st.title}${st.audit ? " (paso crítico de auditoría)" : ""}`, "aria-current": sid === state.step ? "step" : null });
+      g.appendChild(s("rect", { x: P.x, y: P.y, width: P.w, height: P.h, rx: 10, class: "nbox" }));
+      const lines = wrap(st.title, Math.floor((P.w - (st.audit ? 34 : 18)) / 7.3), narrow ? 1 : 2);
+      lines.forEach((t, j) => g.appendChild(s("text", { x: P.x + 10, y: P.y + (narrow ? 28 : 24 + j * 16 - (lines.length - 1) * 2), class: "ntext" }, t)));
+      if (st.audit) {
+        const sx = P.x + P.w - 22, sy = P.y + 7;
+        g.appendChild(s("path", { d: `M${sx + 7},${sy} L${sx + 14},${sy + 3} L${sx + 14},${sy + 8} C${sx + 14},${sy + 12} ${sx + 11},${sy + 15} ${sx + 7},${sy + 16} C${sx + 3},${sy + 15} ${sx},${sy + 12} ${sx},${sy + 8} L${sx},${sy + 3} Z`, class: "shield" }));
+      }
+      if (st.checks.length && !narrow) g.appendChild(s("text", { x: P.x + P.w - 8, y: P.y + P.h - 8, class: "nchecks", "text-anchor": "end" }, `✓ ${st.checks.length}`));
+      g.addEventListener("click", () => selectStep(sid));
+      g.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); selectStep(sid); } });
+      g.addEventListener("pointerenter", () => lightEdges(sid, true));
+      g.addEventListener("pointerleave", () => lightEdges(state.step, true));
+      g.addEventListener("focus", () => lightEdges(sid, true));
+      svg.appendChild(g);
+    }
+    if (state.step) lightEdges(state.step, true);
+    return svg;
+  }
+
+  // ------------------------------------------------------------------ map
+  function renderMap() {
+    const map = $("#map");
+    map.innerHTML = "";
+    map.className = "map" + (state.block ? " expanded" : " overview");
+    if (!state.block) {
+      map.appendChild(h("p", { class: "legend" }, "Cinco bloques en orden de ejecución. Pulsa uno para ver sus caminos y pasos; los pasos con escudo son puntos críticos de auditoría."));
+      const host = h("div", { class: "flow-host" });
+      map.appendChild(host);
+      const entry = { host, draw: () => renderFlow(host) };
+      mounted.push(entry);
+      requestAnimationFrame(() => { host.innerHTML = ""; host.appendChild(renderFlow(host)); });
+      return;
+    }
+    const strip = h("div", { class: "strip", role: "tablist", "aria-label": "Bloques" });
+    D.blocks.forEach((b, i) => {
+      strip.appendChild(h("button", { class: "pill" + (b.id === state.block ? " current" : ""), type: "button", role: "tab", "aria-selected": String(b.id === state.block), "data-block": b.id,
+        on: { click: () => (state.block === b.id && !state.step ? overview() : openBlock(b.id)) } }, `<span class="bn">${i + 1}</span>${esc(b.title)}`));
+      if (i < D.blocks.length - 1) strip.appendChild(h("span", { class: "pill-arrow", "aria-hidden": "true" }, "›"));
+    });
+    map.appendChild(strip);
+    const b = blockOf[state.block], bi = D.blocks.indexOf(b), k = counts(b);
+    const exp = h("div", { class: "expansion", "data-block": b.id });
+    exp.appendChild(add(h("div", { class: "exp-head" }),
+      add(h("div"), h("h2", {}, `${bi + 1} · ${esc(b.title)}`), h("p", { class: "legend" }, md(b.blurb) + ` <span class="muted">· ${k.steps} pasos · ${k.audit} críticos · ✓ ${k.checks}</span>`)),
+      add(h("div", { class: "actions" }),
+        bi > 0 ? btn(`◀ ${esc(D.blocks[bi - 1].title)}`, () => openBlock(D.blocks[bi - 1].id)) : null,
+        bi < D.blocks.length - 1 ? btn(`${esc(D.blocks[bi + 1].title)} ▶`, () => openBlock(D.blocks[bi + 1].id)) : null,
+        btn("Vista general", overview, "btn btn-small btn-accent", { "data-overview": "1" }))));
+    const host = h("div", { class: "lanes-host" });
+    exp.appendChild(host);
+    exp.appendChild(h("p", { class: "legend small" }, "Flechas continuas: orden dentro del camino. Discontinuas (al pasar el ratón o seleccionar): un paso recibe datos de otro camino."));
+    map.appendChild(exp);
+    const entry = { host, draw: () => renderLanes(b, host) };
+    mounted.push(entry);
+    requestAnimationFrame(() => { host.innerHTML = ""; host.appendChild(renderLanes(b, host)); });
+  }
+
+  // ------------------------------------------------------------------ integrity card (overview)
+  function renderIntegrity() {
+    const sec = $("#integrity");
+    sec.hidden = !!(state.block || state.debug);
+    if (sec.hidden) return;
+    sec.innerHTML = "";
+    const nChecks = Object.values(D.steps).reduce((a, x) => a + x.checks.length, 0);
+    const nAudit = Object.values(D.steps).filter((x) => x.audit).length;
+    const files = META.pipeline_files || [];
+    const card = h("div", { class: "card integrity-card" });
+    add(card, h("h2", {}, "Integridad de la evidencia"),
+      add(h("div", { class: "stats" }),
+        h("div", { class: "stat" }, `<b>${nChecks}</b><span>comprobaciones recalculadas desde los artefactos, todas superadas</span>`),
+        h("div", { class: "stat" }, `<b>${files.filter((f) => f.ok).length}/${files.length}</b><span>archivos de código idénticos (SHA-256) a los ejecutados</span>`),
+        h("div", { class: "stat" }, `<b>${META.n_refs}</b><span>fragmentos de código localizados por ancla, no por número de línea</span>`),
+        h("div", { class: "stat" }, `<b>${nAudit}</b><span>pasos críticos de auditoría</span>`),
+        h("div", { class: "stat" }, `<b>${META.n_visuals || 0}</b><span>representaciones tipadas de los datos (tabla, tensor, señal, espectro, figura, esquema)</span>`)),
+      h("dl", { class: "kv" },
+        `<dt>Ejecución</dt><dd><code>${esc(META.run_id)}</code> · inicio ${esc(META.run_started)}</dd>` +
+        `<dt>code_sha256</dt><dd><code>${esc(META.code_sha256)}</code></dd>` +
+        `<dt>pipeline_sha256</dt><dd><code>${esc(META.pipeline_sha256)}</code></dd>` +
+        (META.commit ? `<dt>commit (local)</dt><dd><code>${esc(META.commit)}</code></dd>` : "") +
+        `<dt>Configuración</dt><dd>${esc(META.configs || "")}</dd>` +
+        (META.samples && META.samples.recording ? `<dt>Ensayos de muestra</dt><dd>${esc(META.samples.train_trials.map((t) => t.split("_").pop()).join(", "))} de <code>${esc(META.samples.recording)}</code> (entrenamiento) · primeros ${META.samples.test_trials.length} de prueba del bloque 1 · unidad <code>${esc(META.samples.unit)}</code></dd>` : "")),
+      more(`Archivos del pipeline comprobados (${files.length})`, [table(["Archivo", "SHA-256", ""], files.map((f) => [f.file, f.sha256, f.ok ? "✓" : "✗"]), esc)]));
+    sec.appendChild(card);
+  }
+
+  // ------------------------------------------------------------------ crumbs and route bar
+  function renderCrumbs() {
+    const c = $("#crumbs");
+    c.innerHTML = "";
+    const parts = [["Vista general", state.block || state.debug ? overview : null]];
+    if (state.debug) parts.push(["Depuración", null]);
+    if (state.block) {
+      parts.push([blockOf[state.block].title, state.step ? () => openBlock(state.block) : null]);
+      if (state.step) { parts.push([D.steps[state.step].path, () => openBlock(state.block)]); parts.push([D.steps[state.step].title, null]); }
+    }
+    parts.forEach(([label, fn], i) => {
+      if (i) c.appendChild(h("span", { class: "sep" }, "›"));
+      c.appendChild(fn ? btn(esc(label), fn, "", { "data-crumb": i }) : h("span", { class: "here" }, esc(label)));
+    });
+  }
+  function renderRouteBar() {
+    const bar = $("#routebar");
+    if (!state.route) { bar.hidden = true; return; }
+    const r = D.routes.find((x) => x.id === state.route);
+    bar.hidden = false;
+    bar.innerHTML = "";
+    const off = state.step !== r.steps[state.ri];
+    add(bar, h("span", { class: "title" }, `Recorrido: ${esc(r.title)}`),
+      btn("◀", () => routeGo(state.ri - 1), "btn btn-small", { "data-route": "prev", disabled: state.ri === 0 && !off, "aria-label": "Paso anterior del recorrido" }),
+      h("span", { "data-route": "pos" }, off ? `Fuera del recorrido (paso ${state.ri + 1} de ${r.steps.length})` : `Paso ${state.ri + 1} de ${r.steps.length}`),
+      off ? btn("Volver al recorrido", () => routeGo(state.ri), "btn btn-small btn-accent") : null,
+      btn("▶", () => routeGo(state.ri + 1), "btn btn-small", { "data-route": "next", disabled: state.ri === r.steps.length - 1 && !off, "aria-label": "Paso siguiente del recorrido" }),
+      btn("Salir", () => { state.route = null; render(); }, "btn btn-small"));
+  }
+
+  // ------------------------------------------------------------------ detail
+  function traceBlock(t) {
+    if (t.type === "table") {
+      const kids = [table(t.head, t.rows, esc)];
+      if (t.caption) kids.push(h("p", { class: "chart-caption" }, md(t.caption)));
+      return add(h("div", { class: "trace" + (t.sample ? " sample" : "") }), h("div", { class: "trace-title" }, (t.sample ? '<span class="tag">muestra real</span>' : '<span class="tag agg">agregado</span>') + esc(t.title)), kids);
+    }
+    if (t.type === "chart" && CHARTS[t.chart]) return CHARTS[t.chart](t);
+    return null;
+  }
+  function checksBlock(checks) {
+    const ok = checks.filter((c) => c.ok).length;
+    const fold = checks.length > 6 && ok === checks.length;
+    const box = h(fold ? "details" : "div", { class: "checks" });
+    box.appendChild(h(fold ? "summary" : "div", { class: "checks-head" }, `<span class="badge ${ok === checks.length ? "ok" : "bad"}">${ok === checks.length ? "✓" : "✗"} ${ok}/${checks.length}</span> comprobaciones recalculadas por la guía al compilar` +
+      (fold ? ' <span class="muted">· desplegar</span>' : "")));
+    const ul = h("ul", { class: "checklist" });
+    for (const c of checks) {
+      const li = h("li", { class: c.ok ? "ok" : "bad" });
+      li.appendChild(h("span", { class: "ck", "aria-label": c.ok ? "superada" : "fallida" }, c.ok ? "✓" : "✗"));
+      const body = h("div");
+      body.appendChild(h("div", { class: "ck-text" }, md(c.text)));
+      body.appendChild(h("div", { class: "ck-vals" }, `<span>esperado</span> <code>${esc(c.expected)}</code> <span>observado</span> <code>${esc(c.observed)}</code>`));
+      li.appendChild(body);
+      ul.appendChild(li);
+    }
+    box.appendChild(ul);
+    return box;
+  }
+  function referencesBlock(refs) {
+    const ol = h("ol", { class: "refs" });
+    for (const r of refs) {
+      const li = h("li", { id: r.id ? `ref-${r.id}` : null });
+      li.appendChild(h("div", { class: "ref-cite", translate: "no" }, esc(r.citation || r.id || "")));
+      if (r.rationale) li.appendChild(h("div", { class: "ref-why" }, md(r.rationale)));
+      const link = r.doi_or_url ? (/^10\./.test(r.doi_or_url) ? `https://doi.org/${r.doi_or_url}` : r.doi_or_url) : null;
+      if (link && /^https?:\/\//.test(link)) li.appendChild(h("a", { href: link, target: "_blank", rel: "noopener noreferrer", translate: "no" }, esc(r.doi_or_url)));
+      ol.appendChild(li);
+    }
+    return ol;
+  }
+  function renderDetail() {
+    const box = $("#detail");
+    if (!state.step) { box.hidden = true; box.innerHTML = ""; return; }
+    const st = D.steps[state.step];
+    box.hidden = false;
+    box.innerHTML = "";
+    box.classList.remove("enter"); void box.offsetWidth; box.classList.add("enter");
+    box.dataset.step = st.id;
+    add(box, h("div", { class: "where-am-i" }, `${esc(blockOf[st.block].title)} › ${esc(st.path)}`), h("h2", {}, esc(st.title)), h("p", { class: "summary" }, md(st.summary)));
+    if (st.io) {
+      const kb = (k) => (k ? `<button type="button" class="vk-link" data-vk="${esc(k)}" title="Ir a su representación">${kindBadge(k)}</button> ` : "");
+      const k = st.io.kinds || {};
+      const io = h("dl", { class: "io" }, `<dt>Entra</dt><dd>${kb(k.in)}<span class="io-text">${md(st.io.in)}</span></dd><dt>Sale</dt><dd>${kb(k.out)}<span class="io-text">${md(st.io.out)}</span></dd>`);
+      $$(".vk-link", io).forEach((b) => b.addEventListener("click", () => {
+        const t = $(`#detail .visual[data-kind="${b.dataset.vk}"]`);
+        if (t) { t.scrollIntoView({ block: "center", behavior: "smooth" }); t.classList.toggle("flash", false); void t.offsetWidth; t.classList.add("flash"); }
+      }));
+      box.appendChild(io);
+    }
+    for (const [k, name] of [["trial", "Ensayo de ejemplo"], ["rf", "Unidad de ejemplo"]]) {
+      if (st.examples && st.examples[k]) box.appendChild(h("div", { class: "example" }, `<b>${name}:</b> ${md(st.examples[k])}`));
+    }
+    // 0. what the data looks like on each side of the step
+    const vis = stepVisuals(st);
+    if (vis.length) {
+      const sec = h("section", { class: "repr", "aria-label": "Representación de los datos" });
+      sec.appendChild(h("h3", {}, "Representación de los datos"));
+      const grid = h("div", { class: "visuals" });
+      vis.forEach((v, k) => { VKEY = `${st.id}#${k}`; const el = visualBlock(v, st); VKEY = null; if (el) grid.appendChild(el); });
+      sec.appendChild(grid);
+      box.appendChild(sec);
+    }
+    // 1. audit: what to verify, real micro-traces, recomputed checks
+    if (st.audit || st.traces.length || st.checks.length) {
+      const sec = h("section", { class: "audit", "aria-label": "Auditoría" });
+      sec.appendChild(h("h3", {}, "Auditoría: antes y después, con valores reales"));
+      if (st.audit) sec.appendChild(h("div", { class: "audit-goal" }, `<svg aria-hidden="true" width="16" height="18" viewBox="0 0 14 16"><path d="M7 0 L14 3 L14 8 C14 12 11 15 7 16 C3 15 0 12 0 8 L0 3 Z" class="shield"/></svg><span><b>Qué se audita:</b> <span class="audit-text">${md(st.audit)}</span></span>`));
+      if (st.checks.length) sec.appendChild(checksBlock(st.checks));
+      const grid = h("div", { class: "traces" });
+      st.traces.forEach((t) => { const el = traceBlock(t); if (el) grid.appendChild(el); });
+      if (grid.children.length) sec.appendChild(grid);
+      box.appendChild(sec);
+    }
+    // 2. essential code and direct dependencies
+    const cols = h("div", { class: "cols" });
+    const left = add(h("div", { class: "main-code" }), h("h3", {}, "Código esencial"), codeBlock(st.main, st.main.label));
+    const right = h("div", { class: "deps" });
+    right.appendChild(h("h3", {}, "Dependencias directas"));
+    for (const kind of ["caller", "delegate", "config", "input", "output"]) st.deps.filter((d) => d.kind === kind).forEach((d) => right.appendChild(depBlock(d)));
+    add(cols, left, right);
+    box.appendChild(cols);
+    for (const x of st.extras) {
+      if (x.type === "tomls") {
+        box.appendChild(more(x.title, x.items.map((it, i) => more(`${i ? `${i}. ` : ""}${esc(it.label)} <span class="dloc">${esc(it.relpath)}</span>`, [codeBlock(it.item)], false, "more toml")), false, "more extra-tomls"));
+      } else if (x.type === "chain") {
+        const ol = h("ol", { class: "chainlist" });
+        x.items.forEach((it) => ol.appendChild(add(h("li"), more(md(it.label), [itemBlock(it.item)], false, "more chainitem"))));
+        const kids = [ol];
+        if (x.next) kids.push(btn(`Seguir hasta: ${esc(D.steps[x.next].title)} →`, () => selectStep(x.next, { from: "dep" }), "btn btn-small btn-accent", { "data-goto": x.next }));
+        box.appendChild(more(x.title, kids, false, "more extra-chain"));
+      } else if (x.type === "table") {
+        box.appendChild(more(x.title, [x.legend ? h("p", { class: "legend" }, esc(x.legend)) : null, table(x.head, x.rows.map((r) => r.map((c) => "`" + c + "`")))].filter(Boolean)));
+      }
+    }
+    // 3. evidence from the run
+    if (st.evidence.length) {
+      box.appendChild(h("h3", {}, "Evidencia del run"));
+      box.appendChild(itemBlock(st.evidence[0]));
+      if (st.evidence.length > 1) box.appendChild(more(`Más evidencia (${st.evidence.length - 1})`, st.evidence.slice(1).map(itemBlock)));
+    }
+    // 4. bibliography (phase 3): only when the step has references
+    if (st.references && st.references.length) {
+      box.appendChild(h("h3", {}, "Respaldo bibliográfico"));
+      box.appendChild(referencesBlock(st.references));
+    }
+    const i = ORDER.indexOf(st.id);
+    box.appendChild(add(h("div", { class: "stepnav" }),
+      i > 0 ? btn(`◀ Antes se ejecuta: ${esc(D.steps[ORDER[i - 1]].title)}`, () => selectStep(ORDER[i - 1]), "btn btn-small", { "data-nav": "prev" }) : h("span"),
+      i < ORDER.length - 1 ? btn(`Después se ejecuta: ${esc(D.steps[ORDER[i + 1]].title)} ▶`, () => selectStep(ORDER[i + 1]), "btn btn-small", { "data-nav": "next" }) : h("span")));
+  }
+
+  // ------------------------------------------------------------------ debug (local build only)
+  function renderDebug() {
+    const sec = $("#debug-view");
+    sec.hidden = !state.debug || !D.debug;
+    if (sec.hidden) return;
+    sec.innerHTML = "";
+    const G = D.debug;
+    const card = h("div", { class: "card" });
+    add(card, h("h2", {}, "Recorrido corto de depuración: del comando a la extracción"),
+      h("p", {}, md("Configuración de comprobación, una sola grabación, parada tras `extract`. Vacía antes la caché para que la ventana se lea del EDF.")));
+    const t = h("table");
+    t.innerHTML = "<thead><tr><th>#</th><th>Línea</th><th>Condición</th><th>Mira</th><th>Valor esperado</th></tr></thead>";
+    const tb = h("tbody");
+    G.breakpoints.forEach((b, k) => {
+      const tr = h("tr", { class: "bp" });
+      tr.appendChild(h("td", {}, String(k + 1)));
+      tr.appendChild(add(h("td"), h("code", {}, esc(`${b.ref.file.split("/").pop()}:${b.ref.line}`)), codeActions(b.ref, b.ref.abs ? `${b.ref.abs}:${b.ref.line}` : b.ref.file)));
+      tr.appendChild(h("td", {}, md("`" + b.cond + "`")));
+      tr.appendChild(h("td", {}, md(b.look.split(" · ").map((x) => "`" + x + "`").join(" · "))));
+      tr.appendChild(h("td", {}, md(b.expect.split(" · ").map((x) => "`" + x + "`").join(" · "))));
+      tb.appendChild(tr);
+    });
+    t.appendChild(tb);
+    add(card, add(h("div", { class: "table-wrap" }), t), noteBlock({ text: G.command }),
+      more("Entrada para launch.json del editor", [noteBlock({ text: JSON.stringify(G.launch, null, 2) })]),
+      G.expected ? more("Salida esperada (run.log real de la comprobación)", [noteBlock({ text: G.expected })], true) : null,
+      G.guide ? add(h("p", {}, md("Guía escrita completa:")), noteBlock({ text: G.guide })) : null);
+    sec.appendChild(card);
+  }
+
+  // ------------------------------------------------------------------ search (Ctrl+K)
+  const inAll = (t) => { // the text plus its translations, so a search works in any language
+    const keep = LANG, out = [t];
+    for (const [l] of LANGS) if (l !== "es") { LANG = l; out.push(trString(t)); }
+    LANG = keep;
+    return [...new Set(out)].join(" ");
+  };
+  const INDEX = Object.values(D.steps).map((st) => {
+    const funcs = [st.main.func, st.main.label, ...st.deps.map((d) => d.item.func)].filter(Boolean);
+    const files = [st.main.file, ...st.deps.map((d) => d.item.file || d.item.kind)].filter(Boolean);
+    return { id: st.id, title: norm(inAll(st.title)), funcs: norm(funcs.join(" ")), files: norm(files.join(" ")),
+      labels: norm(st.deps.map((d) => d.label).join(" ") + " " + st.path + " " + blockOf[st.block].title + " " +
+        stepVisuals(st).map((v) => `${KIND_LABEL[v.kind]} ${v.kind} ${v.title || ""} ${v.source || ""}`).join(" ")),
+      audit: norm(inAll(st.audit || "") + " " + st.checks.map((c) => c.text).join(" ")), summary: norm(inAll(st.summary)), funcList: [...new Set(funcs)], fileList: [...new Set(files)] };
+  });
+  function searchSteps(q) {
+    const toks = norm(q).split(/\s+/).filter(Boolean);
+    if (!toks.length) return ORDER.map((id) => ({ id, score: 0 }));
+    const out = [];
+    for (const e of INDEX) {
+      let score = 0, all = true;
+      for (const t of toks) {
+        const sc = (e.title.includes(t) ? 6 : 0) + (e.funcs.includes(t) ? 5 : 0) + (e.files.includes(t) ? 4 : 0) + (e.audit.includes(t) ? 3 : 0) + (e.labels.includes(t) ? 2 : 0) + (e.summary.includes(t) ? 1 : 0);
+        if (!sc) { all = false; break; }
+        score += sc;
+      }
+      if (all) out.push({ id: e.id, score });
+    }
+    return out.sort((a, b) => b.score - a.score || ORDER.indexOf(a.id) - ORDER.indexOf(b.id));
+  }
+  let sel = 0, results = [];
+  function renderResults() {
+    const q = $("#search-input").value;
+    results = searchSteps(q).slice(0, 12);
+    sel = Math.min(sel, Math.max(0, results.length - 1));
+    const ul = $("#search-results");
+    ul.innerHTML = "";
+    if (!results.length) { ul.appendChild(h("li", { class: "empty" }, "Sin resultados")); return; }
+    const toks = norm(q).split(/\s+/).filter(Boolean);
+    results.forEach((r, i) => {
+      const st = D.steps[r.id], e = INDEX.find((x) => x.id === r.id);
+      const hits = [...e.funcList, ...e.fileList].filter((f) => toks.some((t) => norm(f).includes(t))).slice(0, 3);
+      const li = h("li", { role: "option", id: `sr-${r.id}`, "aria-selected": String(i === sel), class: i === sel ? "sel" : "", "data-step": r.id,
+        on: { click: () => { closeSearch(); selectStep(r.id, { from: "search" }); }, pointermove: () => { if (sel !== i) { sel = i; renderResults(); } } } });
+      li.innerHTML = `<span class="sr-title">${st.audit ? '<span class="sr-shield" title="paso crítico">◆</span>' : ""}${esc(st.title)}</span>` +
+        `<span class="sr-where">${esc(blockOf[st.block].title)} › ${esc(st.path)}</span>` + (hits.length ? `<span class="sr-hit">${hits.map((x) => `<code>${esc(x)}</code>`).join(" ")}</span>` : "");
+      ul.appendChild(li);
+    });
+    $("#search-input").setAttribute("aria-activedescendant", results[sel] ? `sr-${results[sel].id}` : "");
+  }
+  function openSearch() { $("#search").hidden = false; const i = $("#search-input"); i.value = ""; sel = 0; renderResults(); i.focus(); }
+  function closeSearch() { $("#search").hidden = true; }
+  $("#search-btn").addEventListener("click", openSearch);
+  $("#search").addEventListener("click", (e) => { if (e.target.id === "search") closeSearch(); });
+  $("#search-input").addEventListener("input", () => { sel = 0; renderResults(); });
+  $("#search-input").addEventListener("keydown", (e) => {
+    if (e.key === "ArrowDown") { e.preventDefault(); sel = Math.min(results.length - 1, sel + 1); renderResults(); }
+    else if (e.key === "ArrowUp") { e.preventDefault(); sel = Math.max(0, sel - 1); renderResults(); }
+    else if (e.key === "Enter" && results[sel]) { e.preventDefault(); const id = results[sel].id; closeSearch(); selectStep(id, { from: "search" }); }
+    else if (e.key === "Escape") { e.preventDefault(); closeSearch(); }
+  });
+
+  // ------------------------------------------------------------------ navigation
+  function render() {
+    mounted.length = 0;
+    hideTip();
+    $("#map").hidden = state.debug;
+    renderMap();
+    renderIntegrity();
+    renderCrumbs();
+    renderRouteBar();
+    renderDetail();
+    renderDebug();
+    writeHash();
+  }
+  function overview() { state.block = null; state.step = null; state.debug = false; render(); window.scrollTo(0, 0); }
+  function openBlock(id) { state.block = id; state.step = null; state.debug = false; render(); }
+  function selectStep(id, opts = {}) {
+    state.step = id; state.block = D.steps[id].block; state.debug = false;
+    if (state.route && opts.from !== "route") {
+      const r = D.routes.find((x) => x.id === state.route);
+      const k = r.steps.indexOf(id);
+      if (k >= 0) state.ri = k;
+    }
+    render();
+    if (!window.__selftest && opts.from) { const d = $("#detail"); if (d.scrollIntoView) d.scrollIntoView({ block: "start", behavior: "smooth" }); }
+  }
+  function startRoute(id) {
+    state.route = id; state.ri = 0;
+    $("#routes-menu").hidden = true; $("#routes-btn").setAttribute("aria-expanded", "false");
+    selectStep(D.routes.find((r) => r.id === id).steps[0], { from: "route" });
+  }
+  function routeGo(i) {
+    const r = D.routes.find((x) => x.id === state.route);
+    state.ri = Math.max(0, Math.min(r.steps.length - 1, i));
+    selectStep(r.steps[state.ri], { from: "route" });
+  }
+  function writeHash() {
+    const p = new URLSearchParams();
+    if (state.debug) p.set("v", "debug");
+    if (state.block) p.set("b", state.block);
+    if (state.step) p.set("s", state.step);
+    if (state.route) { p.set("r", state.route); p.set("i", String(state.ri + 1)); }
+    p.set("lang", LANG);
+    const hash = p.toString();
+    writeHash.last = hash; // what the address bar should show (browsers throttle replaceState under heavy use)
+    try { history.replaceState(null, "", hash ? `#${hash}` : location.pathname + location.search); } catch (e) { /* file:// in some browsers */ }
+  }
+  function readHash() {
+    const p = new URLSearchParams(location.hash.replace(/^#/, ""));
+    state.debug = p.get("v") === "debug" && !!D.debug;
+    state.block = blockOf[p.get("b")] ? p.get("b") : null;
+    state.step = D.steps[p.get("s")] ? p.get("s") : null;
+    if (state.step) state.block = D.steps[state.step].block;
+    const r = D.routes.find((x) => x.id === p.get("r"));
+    state.route = r ? r.id : null;
+    state.ri = r ? Math.max(0, Math.min(r.steps.length - 1, (parseInt(p.get("i"), 10) || 1) - 1)) : 0;
+    if (LOCALE[p.get("lang")] && p.get("lang") !== LANG) setLang(p.get("lang"), false);
+  }
+
+  // ------------------------------------------------------------------ theme
+  const THEMES = ["auto", "light", "dark"];
+  function applyTheme(t) {
+    if (t === "auto") delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = t;
+    $("#theme-btn").title = `Tema: ${t === "auto" ? "automático" : t === "light" ? "claro" : "oscuro"}`;
+    themedImages();
+  }
+  try { matchMedia("(prefers-color-scheme: dark)").addEventListener("change", themedImages); } catch (e) { /* old browsers */ }
+  let theme = "auto";
+  try { theme = localStorage.getItem("viewer-theme") || "auto"; } catch (e) { theme = "auto"; }
+  applyTheme(theme);
+  $("#theme-btn").addEventListener("click", () => {
+    theme = THEMES[(THEMES.indexOf(theme) + 1) % THEMES.length];
+    try { localStorage.setItem("viewer-theme", theme); } catch (e) { /* storage unavailable */ }
+    applyTheme(theme);
+    mounted.forEach((m) => { if (m.host.isConnected) { m.host.innerHTML = ""; m.host.appendChild(m.draw(Math.max(280, m.host.clientWidth))); } });
+  });
+
+  // ------------------------------------------------------------------ language switcher
+  const LS = $("#lang-switch");
+  LANGS.forEach(([l, name]) => LS.appendChild(h("button", { type: "button", class: "lang-btn", "data-lang": l, lang: l, "aria-pressed": "false", on: { click: () => setLang(l, true) } }, esc(name))));
+  const TITLE_ES = `${META.title} · visor forense`;
+  function setLang(l, redraw) {
+    if (!LOCALE[l]) l = "es";
+    if (i18nObs) i18nHandle(i18nObs.takeRecords()); // finish what is pending in the old language
+    const y = window.scrollY;
+    restoreTree(document.body);
+    LANG = l;
+    document.documentElement.lang = l;
+    try { localStorage.setItem("viewer-lang", l); } catch (e) { /* storage unavailable (file:// in some browsers) */ }
+    $$(".lang-btn", LS).forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.lang === l)));
+    LS.setAttribute("aria-label", LANG_LABEL[l]);
+    if (redraw) { hideTip(); keepingUi = true; try { render(); } finally { keepingUi = false; } }
+    if (i18nObs) i18nObs.takeRecords();
+    trTree(document.body);
+    if (i18nObs) i18nObs.takeRecords();
+    if (!window.__selftest || !/SELFTEST/.test(document.title)) document.title = trString(TITLE_ES);
+    if (redraw && !window.__selftest) window.scrollTo(0, y);
+  }
+  let LANG0 = META.default_lang || "es";
+  try { LANG0 = localStorage.getItem("viewer-lang") || LANG0; } catch (e) { /* storage unavailable */ }
+  { const hl = new URLSearchParams(location.hash.replace(/^#/, "")).get("lang"); if (LOCALE[hl]) LANG0 = hl; }
+
+  // ------------------------------------------------------------------ wiring
+  document.title = TITLE_ES;
+  $("#title").textContent = META.title;
+  $("#subtitle").innerHTML = `Evidencia de <code>${esc(META.run_id)}</code> · code_sha256 <code title="${esc(META.code_sha256)}">${esc(shortHash(META.code_sha256))}</code>` +
+    (META.anonymous ? " · versión anónima para revisión" : ` · commit <code>${esc(shortHash(META.commit))}</code> · compilación local`);
+  $("#foot").innerHTML = `Generado por <code>build_viewer_data.py</code> el ${esc(META.built)}: ${META.n_refs} fragmentos de código localizados por ancla dentro de su función, ` +
+    `${META.n_checks} comprobaciones recalculadas desde los artefactos del run y un SHA-256 por archivo del pipeline. Las micro-trazas muestran valores reales de ${META.samples && META.samples.train_trials ? META.samples.train_trials.length : 0} ensayos de muestra; el resto son agregados.`;
+  if (D.debug) $("#debug-btn").hidden = false;
+  const menu = $("#routes-menu");
+  D.routes.forEach((r) => menu.appendChild(h("button", { type: "button", "data-route-id": r.id, on: { click: () => startRoute(r.id) } },
+    `${esc(r.title)}<small>${r.steps.length} pasos: ${esc(D.steps[r.steps[0]].title)} → ${esc(D.steps[r.steps[r.steps.length - 1]].title)}</small>`)));
+  $("#routes-btn").addEventListener("click", (e) => {
+    e.stopPropagation();
+    menu.hidden = !menu.hidden;
+    $("#routes-btn").setAttribute("aria-expanded", String(!menu.hidden));
+  });
+  document.addEventListener("click", (e) => { if (!menu.hidden && !menu.contains(e.target)) { menu.hidden = true; $("#routes-btn").setAttribute("aria-expanded", "false"); } });
+  $("#debug-btn").addEventListener("click", () => { state.debug = true; state.block = null; state.step = null; render(); });
+  document.addEventListener("keydown", (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); if ($("#search").hidden) openSearch(); else closeSearch(); return; }
+    if (e.target.closest("input, textarea")) return;
+    if (e.key === "/" && $("#search").hidden) { e.preventDefault(); openSearch(); return; }
+    if (e.key === "Escape") { if (!$("#search").hidden) closeSearch(); else if (!menu.hidden) menu.hidden = true; else if (state.step) openBlock(state.block); else overview(); }
+    if (state.route && e.key === "ArrowRight") routeGo(state.ri + 1);
+    if (state.route && e.key === "ArrowLeft") routeGo(state.ri - 1);
+  });
+  let rz;
+  window.addEventListener("resize", () => { clearTimeout(rz); rz = setTimeout(() => mounted.forEach((m) => { if (m.host.isConnected) { m.host.innerHTML = ""; m.host.appendChild(m.draw(Math.max(280, m.host.clientWidth))); } }), 120); });
+  window.addEventListener("hashchange", () => { readHash(); render(); });
+  if (i18nObs) i18nObs.observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: T_ATTRS });
+  readHash();
+  setLang(/[?&]selftest\b/.test(location.search) ? "es" : LANG0, false);
+  render();
+  i18nFlush();
+
+  // ------------------------------------------------------------------ self-test (?selftest): expectations derived from the data
+  if (/[?&]selftest\b/.test(location.search)) {
+    window.__selftest = true;
+    const problems = [];
+    const counts2 = { viewport: document.documentElement.clientWidth, blocks: 0, steps: 0, deps_opened: 0, gotos: 0, charts: 0, checks_rendered: 0, routes: {}, search: 0,
+      visuals: 0, kinds: {}, schema_nodes: 0, schema_variants: 0, heatmaps: 0, waveforms: 0, figures_loaded: 0, windows_opened: 0, chain_stages: 0, hier_folds: 0, hier_days_opened: 0, theme_swaps: 0, tree_nodes: 0, tree_days_opened: 0, arch_models: 0, arch_parts: 0 };
+    const expect = (ok, msg) => { if (!ok) problems.push(msg); };
+    const click = (el, what) => { expect(!!el, `missing: ${what}`); if (el) el.dispatchEvent(new MouseEvent("click", { bubbles: true })); };
+    const flush = () => mounted.forEach((m) => { if (m.host.isConnected && !m.host.firstChild) { m.host.appendChild(m.draw(Math.max(280, m.host.clientWidth))); } });
+    const seenOverflow = new Set();
+    function overflow(where) { // no element may stick out of the viewport horizontally (phone widths included)
+      const vw = document.documentElement.clientWidth;
+      for (const el of $$("body *")) {
+        if (el.closest("[hidden], .table-wrap, .schema-scroll, pre, .tooltip, #selftest-result")) continue;
+        const r = el.getBoundingClientRect();
+        if (r.width && r.right > vw + 1 && !(el.parentElement && el.parentElement.getBoundingClientRect().right > vw + 1)) {
+          const key = `${el.tagName.toLowerCase()}.${(el.getAttribute("class") || "").split(" ")[0]}`;
+          if (!seenOverflow.has(key)) { seenOverflow.add(key); expect(false, `${where}: ${key} «${(el.textContent || "").trim().slice(0, 50)}» sobresale ${Math.round(r.right - vw)} px (viewport ${vw})`); }
+        }
+      }
+    }
+    const hoverAll = (root, after) => { // tooltips are built on hover: visit them (harvest and language passes)
+      for (const el of $$("svg g, svg rect, svg circle, svg path", root).slice(0, 500)) {
+        const r = el.getBoundingClientRect();
+        el.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 }));
+        if (after && !tip.hidden) after();
+      }
+      hideTip();
+    };
+    click($('.lang-btn[data-lang="es"]'), "language es");
+    overview(); flush();
+    if (HARVEST) hoverAll($("#map"));
+    counts2.blocks = $$("#map .fblock").length;
+    expect(counts2.blocks === D.blocks.length, `overview: ${counts2.blocks} blocks, expected ${D.blocks.length}`);
+    expect($$("#map .flow-arrow").length === D.blocks.length - 1, "overview: arrows between blocks");
+    expect($("#detail").hidden && !$("#integrity").hidden, "overview: integrity card, no detail");
+    overflow("overview");
+    for (const b of D.blocks) {
+      click($(`#map .fblock[data-block="${b.id}"]`), `block ${b.id}`); flush();
+      expect($$("#map .lanes .node").length === b.paths.reduce((a, p) => a + p.steps.length, 0), `${b.id}: nodes`);
+      expect($("#crumbs").textContent.includes(b.title), `${b.id}: crumb`);
+      click($("#map [data-overview]"), `${b.id}: back to overview`); flush();
+      expect(!$("#map .expansion"), `${b.id}: overview again`);
+    }
+    function checkStep(sid, where) {
+      const st = D.steps[sid], det = $("#detail");
+      flush();
+      expect(!det.hidden && det.dataset.step === sid, `${where}: detail of ${sid}`);
+      expect($("#map .expansion").dataset.block === st.block, `${where}: block ${st.block} expanded`);
+      expect($$("#map .node.active").length === 1 && $("#map .node.active").dataset.step === sid, `${where}: active node`);
+      const main = $(".main-code .codeblock", det);
+      expect(main && $(".ln.hit .n", main).textContent === String(st.main.line), `${where}: highlighted line`);
+      expect(!!main && (!st.main.vscode) === !$("a.btn", main), `${where}: editor link only in the local build`);
+      const deps = $$(".deps > .dep", det);
+      expect(deps.length === st.deps.length, `${where}: ${deps.length} deps, expected ${st.deps.length}`);
+      deps.forEach((d, k) => { $("summary", d).click(); expect(d.open && !!$(".codeblock, pre.file", d), `${where}: dep ${k} opens with content`); counts2.deps_opened += 1; });
+      const nChecks = $$(".checklist li", det).length;
+      expect(nChecks === st.checks.length, `${where}: ${nChecks} checks rendered, expected ${st.checks.length}`);
+      expect($$(".checklist li.bad", det).length === st.checks.filter((c) => !c.ok).length, `${where}: failed checks shown as failed`);
+      counts2.checks_rendered += nChecks;
+      const nTr = st.traces.length;
+      expect($$(".traces > *", det).length === nTr, `${where}: traces`);
+      counts2.charts += $$(".traces svg.svg-chart, .traces .shapes", det).length;
+      expect(!!$(".refs", det) === !!(st.references && st.references.length), `${where}: references only when present`);
+      const vis = stepVisuals(st), shown = $$(".visuals > .visual", det);
+      expect(shown.length === vis.length, `${where}: ${shown.length} visuals, expected ${vis.length}`);
+      vis.forEach((v, k) => { expect(shown[k] && shown[k].dataset.kind === v.kind, `${where}: visual ${k} is ${v.kind}`); counts2.kinds[v.kind] = (counts2.kinds[v.kind] || 0) + 1; });
+      counts2.visuals += shown.length;
+      if (st.io && st.io.kinds) for (const k of Object.values(st.io.kinds)) expect(!!$(`.io .vk-link[data-vk="${k}"]`, det) && !!$(`.visual[data-kind="${k}"]`, det), `${where}: declared kind ${k} has a badge and a visual`);
+      const ofKind = (kind) => [shown.filter((f) => f.dataset.kind === kind), vis.filter((x) => x.kind === kind)];
+      { const [els, vs] = ofKind("table"); els.forEach((f, k) => expect($$(".tc-table tbody tr", f).length === vs[k].rows.length, `${where}: table card rows`)); }
+      { const [els, vs] = ofKind("tensor"); els.forEach((f, k) => { expect($$(".tshape", f).length === vs[k].stages.length && $$(".heat svg", f).length === vs[k].stages.filter((x) => x.heat).length, `${where}: tensor stages and heatmaps`); counts2.heatmaps += $$(".heat svg", f).length; }); }
+      { const [els, vs] = ofKind("waveform"); els.forEach((f, k) => {
+        const v = vs[k], C = v.ref ? SH[v.ref] : null;
+        if (v.mode === "continuous") {
+          const wins = C.events.filter((e) => e.trial);
+          expect($$(".cev", f).length === C.events.length && $$(".cev.haswin", f).length === wins.length && $$("path.cont-line", f).length === C.channels.length,
+            `${where}: continuous view: ${$$(".cev", f).length} marks, ${$$("path.cont-line", f).length} lanes`);
+          expect($$("svg.cont rect.wkeep", f).length === wins.length && $$("svg.cont rect.wband", f).length === wins.length, `${where}: continuous view: one window per selected event`);
+          expect(C.values.every((ch) => ch.length === C.values[0].length) && Math.abs(C.values[0].length / C.fs - (C.t_stop - C.t_start)) < 1e-6, `${where}: continuous view: samples cover the stretch`);
+          wins.forEach((e) => {
+            $(`.cev.haswin[data-trial="${e.trial}"]`, f).dispatchEvent(new MouseEvent("click", { bubbles: true })); flush();
+            const on = $$(".cev.on", f), head = $(".cont-zoom .cz-head", f);
+            expect(on.length === 1 && on[0].dataset.trial === e.trial && $$(".cont-zoom path.wl", f).length === C.channels.length && !!head && head.textContent.includes(shortTrial(e.trial)) &&
+              C.zoom[e.trial][0].length === -C.window.start_ms * C.zoom_fs / 1000, `${where}: window of ${e.trial} opens full-rate`);
+            counts2.windows_opened += 1;
+          });
+        } else if (v.mode === "chain") {
+          const cur = $(".chain-step[aria-checked=\"true\"]", f);
+          expect(!!cur && cur.dataset.stage === v.focus && !!$(`.chain-step.here[data-stage="${v.focus}"]`, f), `${where}: chain opens on ${v.focus}`);
+          C.stages.forEach((x, i) => {
+            $(`.chain-step[data-stage="${x.id}"]`, f).dispatchEvent(new MouseEvent("click", { bubbles: true })); flush();
+            const prev = i ? C.stages[i - 1] : null, ov = !!prev && prev.unit === x.unit;
+            expect($$(".chain-plot path.wl.after", f).length === C.channels.length && $$(".chain-plot path.wl.before", f).length === (ov ? C.channels.length : 0),
+              `${where}: chain stage ${x.id}: lines`);
+            expect($(".chain-info", f).textContent.includes(x.source) && (x.step === sid || !!$(`.chain-info [data-goto="${x.step}"]`, f)), `${where}: chain stage ${x.id}: source and link to ${x.step}`);
+            counts2.chain_stages += 1;
+          });
+        } else expect($$("path.wl", f).length === v.channels.length * v.series.length, `${where}: waveform lines`);
+        counts2.waveforms += 1;
+      }); }
+      { const [els, vs] = ofKind("hierarchy"); els.forEach((f, k) => {
+        const Hd = SH[vs[k].ref];
+        if (vs[k].mode === "tree") {
+          const B = Hd, ds = B.dataset;
+          expect(f.dataset.mode === "tree" && $(".bt-dataset > .bt-head", f).textContent.includes(intEs(ds.n_edf)) && $(".bt-dataset > .bt-head", f).textContent.includes(intEs(ds.n_sessions)),
+            `${where}: tree: dataset level with ${ds.n_edf} EDF`);
+          expect(B.subjects.reduce((a, x) => a + x.n_runs, 0) === ds.n_edf, `${where}: tree: subjects add up to the EDF count`);
+          expect($$(".bt-subject", f).length === B.subjects.length && $$(".bt-subject.sel", f).length === 1 && $(".bt-subject.sel", f).dataset.key === `sub:${B.subject}`, `${where}: tree: subjects, ${B.subject} selected`);
+          B.subjects.forEach((sj) => {
+            const nd = $(`.bt-subject[data-key="sub:${sj.name}"]`, f);
+            expect(!!nd && $$(".bt-task", nd).length === sj.tasks.length && $(".bt-head", nd).textContent.includes(intEs(sj.n_runs)), `${where}: tree: sub-${sj.name}: ${sj.tasks.length} tasks, ${sj.n_runs} runs`);
+            expect(sj.tasks.reduce((a, t) => a + t.n_runs, 0) === sj.n_runs, `${where}: tree: sub-${sj.name}: tasks add up`);
+            counts2.tree_nodes += 1 + sj.tasks.length;
+          });
+          expect($$(".bt-task.sel", f).length === 1 && $(".bt-task.sel", f).dataset.key === `task:${B.subject}:${B.task}`, `${where}: tree: task filter`);
+          const head = $(`.bt-subject[data-key="sub:${B.subject}"] > .bt-head`, f), kids = head.nextElementSibling;
+          head.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+          expect(kids.hidden && head.getAttribute("aria-expanded") === "false", `${where}: tree: subject collapses`);
+          head.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+          expect(!kids.hidden && head.getAttribute("aria-expanded") === "true", `${where}: tree: subject expands`);
+          expect($$(".bt-day", f).length === B.days.length && $$(".bt-day.has", f).length === B.days.filter((d) => d.trials).length, `${where}: tree: ${B.days.length} day chips`);
+          expect(B.days.reduce((a, d) => a + d.trials, 0) === B.n_trials && B.days.reduce((a, d) => a + d.runs.filter((r) => r.selected).length, 0) === B.n_scope, `${where}: tree: days add up to ${B.n_trials} trials and ${B.n_scope} runs`);
+          const cardsOk = () => $$(".bt-daycard", f).every((c) => {
+            const d = B.days.find((x) => x.name === c.dataset.day), sel = d.runs.filter((r) => r.selected);
+            return $$(".bt-run", c).length === d.runs.length && $$(".bt-run.sel .bt-file", c).length === 4 * sel.length && $$(".bt-run.sel", c).length === sel.length &&
+              sel.every((r) => $(`.bt-run[data-run="${r.key}"]`, c).textContent.includes(intEs(r.trials)) && (!r.acq || $(`.bt-run[data-run="${r.key}"] .bt-time`, c).textContent === r.acq.slice(11, 19)));
+          });
+          expect($$(".bt-daycard", f).length === B.defaults.length && B.defaults.every((d) => !!$(`.bt-daycard[data-day="${d}"]`, f)) && cardsOk(), `${where}: tree: default days ${B.defaults.join(", ")} open with runs and files`);
+          expect($$(".bt-run.example", f).length === 1, `${where}: tree: the example recording is marked`);
+          for (const d of B.days.filter((x) => !B.defaults.includes(x.name)).slice(0, 3)) {
+            $(`.bt-day[data-day="${d.name}"]`, f).dispatchEvent(new MouseEvent("click", { bubbles: true }));
+            expect($$(".bt-daycard", f).length === B.defaults.length + 1 && !!$(`.bt-daycard[data-day="${d.name}"]`, f) && cardsOk(), `${where}: tree: ses-${d.name} opens`);
+            $(`.bt-daycard[data-day="${d.name}"] .bt-close`, f).dispatchEvent(new MouseEvent("click", { bubbles: true }));
+            expect($$(".bt-daycard", f).length === B.defaults.length && $(`.bt-day[data-day="${d.name}"]`, f).getAttribute("aria-pressed") === "false", `${where}: tree: ses-${d.name} closes`);
+            counts2.tree_days_opened += 1;
+          }
+          return;
+        }
+        Hd.folds.forEach((fo, b) => {
+          $(`.chip[data-block="${b}"]`, f).dispatchEvent(new MouseEvent("click", { bubbles: true })); flush();
+          expect($$(".hday", f).length === Hd.days.length && $$(".hday.train", f).length === fo.train.length && $$(".hday.test", f).length === fo.test.length,
+            `${where}: fold ${b}: days by side`);
+          const tr = $('.hsubset[data-side="train"]', f), te = $('.hsubset[data-side="test"]', f);
+          expect(!!tr && !!te && +tr.dataset.n === fo.n_train && +te.dataset.n === fo.n_test && tr.textContent.includes(intEs(fo.n_train)) && te.textContent.includes(intEs(fo.n_test)),
+            `${where}: fold ${b}: subset sizes`);
+          const runsOf = (names) => names.reduce((a, nm) => a + Hd.days.find((d) => d.name === nm).n, 0);
+          expect(runsOf(fo.train) === fo.n_train && runsOf(fo.test) === fo.n_test, `${where}: fold ${b}: days add up to the subsets`);
+          expect(!!$(".hunused", f) === (Hd.days.length > fo.train.length + fo.test.length), `${where}: fold ${b}: later days shown apart`);
+          const cards = $$(".hcard", f);
+          expect(cards.length === 2, `${where}: fold ${b}: ${cards.length} days open by default, expected 2`);
+          cards.forEach((c) => {
+            const d = Hd.days.find((x) => x.name === c.dataset.day), side = fo.train.includes(d.name) ? "train" : "test";
+            expect(c.classList.contains(side) && $$(".hrun", c).length === d.runs.length, `${where}: fold ${b}: ${d.name} shows its ${d.runs.length} runs on the ${side} side`);
+          });
+          const other = $(".hday:not(.open)", f), name = other && other.dataset.day;
+          if (other) other.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+          flush();
+          expect(!!name && $$(".hcard", f).length === 3 && !!$(`.hcard[data-day="${name}"]`, f), `${where}: fold ${b}: clicking ${name} opens it`);
+          const close = $(`.hcard[data-day="${name}"] .hcard-head`, f);
+          if (close) close.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+          flush();
+          expect($$(".hcard", f).length === 2, `${where}: fold ${b}: closing ${name}`);
+          counts2.hier_folds += 1; counts2.hier_days_opened += 1;
+        });
+        $('.chip[data-block="0"]', f).dispatchEvent(new MouseEvent("click", { bubbles: true })); flush();
+      }); }
+      { const [els, vs] = ofKind("figure"); els.forEach((f, k) => {
+        const im = $("img", f), v = vs[k];
+        if (!v.src_dark) return;
+        for (const t of ["dark", "light"]) {
+          document.documentElement.dataset.theme = t; themedImages();
+          expect(im.getAttribute("src") === (t === "dark" ? v.src_dark : v.src), `${where}: figure follows the ${t} theme`);
+          counts2.theme_swaps += 1;
+        }
+        applyTheme(theme);
+      }); }
+      { const [els, vs] = ofKind("schema"); els.forEach((f, k) => {
+        const v = vs[k], S = SH.schemas[v.ref];
+        expect($$(".snode", f).length === S.nodes.length, `${where}: schema ${v.ref} nodes`);
+        expect(!!$(`.snode.here[data-node="${v.focus}"]`, f) && !!$(`.snode.sel[data-node="${v.focus}"]`, f), `${where}: schema focus ${v.focus}`);
+        for (const n of S.nodes) {
+          $(`.snode[data-node="${n.id}"]`, f).dispatchEvent(new MouseEvent("click", { bubbles: true }));
+          const hit = $(".schema-panel .ln.hit .n", f);
+          expect(!!hit && hit.textContent === String(n.code.line), `${where}: schema node ${n.id} opens its code`);
+          expect(!n.step || n.step === sid || !!$(`.schema-panel [data-goto="${n.step}"]`, f), `${where}: schema node ${n.id} links to ${n.step}`);
+          counts2.schema_nodes += 1;
+        }
+        for (const x of S.variants || []) {
+          $(`.chip[data-variant="${x.id}"]`, f).dispatchEvent(new MouseEvent("click", { bubbles: true })); flush();
+          const off = S.nodes.filter((n) => n.branch && !x.branches.includes(n.branch)).length;
+          expect($$(".snode.off", f).length === off, `${where}: variant ${x.id}: ${$$(".snode.off", f).length} nodes off, expected ${off}`);
+          counts2.schema_variants += 1;
+          if (x.arch) {
+            const A = x.arch, box = $(".arch", f), all = A.parts.concat([A.hp]);
+            expect(!!box && box.dataset.family === A.family && box.dataset.model === x.id && $$(".apart", f).length === all.length, `${where}: ${x.id}: architecture ${A.family} with ${all.length} parts`);
+            const flat = (t) => norm(t).replace(/\s+/g, "");
+            for (const p of all) {
+              const g = $(`.apart[data-part="${p.id}"]`, f);
+              if (!g) { expect(false, `${where}: ${x.id}: part ${p.id} missing`); continue; }
+              g.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+              const hit = $(".schema-panel .ln.hit .n", f), g2 = $(`.apart[data-part="${p.id}"]`, f);
+              expect(!!hit && hit.textContent === String(p.code.line) && g2.classList.contains("sel"), `${where}: ${x.id}.${p.id} opens its code`);
+              expect($$(".schema-panel .sp-params tbody tr", f).length === p.params.length, `${where}: ${x.id}.${p.id}: ${p.params.length} effective parameters`);
+              const txt = flat(g2.textContent);
+              p.lines.forEach((line) => expect(txt.includes(flat(line)), `${where}: ${x.id}.${p.id} paints "${line}"`));
+              expect(!p.step || p.step === sid || !!$(`.schema-panel [data-goto="${p.step}"]`, f), `${where}: ${x.id}.${p.id} links to ${p.step}`);
+              counts2.arch_parts += 1;
+            }
+            counts2.arch_models += 1;
+          }
+        }
+      }); }
+      overflow(where);
+      counts2.steps += 1;
+    }
+    for (const r of D.routes) {
+      click($("#routes-btn"), "routes button");
+      click($(`#routes-menu [data-route-id="${r.id}"]`), `route ${r.id}`);
+      r.steps.forEach((sid, k) => {
+        if (k) click($('#routebar [data-route="next"]'), `${r.id}: next`);
+        expect($('#routebar [data-route="pos"]').textContent === `Paso ${k + 1} de ${r.steps.length}`, `${r.id}: position ${k + 1}`);
+        checkStep(sid, `${r.id}/${k + 1}`);
+      });
+      counts2.routes[r.id] = r.steps.length;
+    }
+    state.route = null;
+    for (const sid of Object.keys(D.steps)) {
+      D.steps[sid].deps.filter((d) => d.step).forEach((d) => {
+        selectStep(sid);
+        click($(`#detail .dep [data-goto="${d.step}"]`), `${sid}: goto ${d.step}`);
+        expect($("#detail").dataset.step === d.step, `${sid}: goto lands on ${d.step}`);
+        counts2.gotos += 1;
+      });
+    }
+    // search: every step is findable by its title and by its main function
+    for (const st of Object.values(D.steps)) {
+      expect(searchSteps(st.title)[0] && searchSteps(st.title).some((r) => r.id === st.id), `search: title of ${st.id}`);
+      if (st.main.func) expect(searchSteps(st.main.func).some((r) => r.id === st.id), `search: function ${st.main.func} → ${st.id}`);
+      counts2.search += 1;
+    }
+    openSearch(); $("#search-input").value = "zscore"; $("#search-input").dispatchEvent(new Event("input"));
+    expect($$("#search-results li[data-step]").length > 0, "search: results list");
+    closeSearch();
+    if (D.debug) { click($("#debug-btn"), "debug button"); expect($$("#debug-view tr.bp").length === D.debug.breakpoints.length && $("#map").hidden, "debug view"); }
+    else expect($("#debug-btn").hidden, "anonymous: no debug button");
+    expect(!document.body.innerHTML.includes("vscode:") || !META.anonymous, "anonymous: no editor links in the page");
+    overview();
+    // ---- languages: the state survives a switch; every view in en / ja / zh / es with nothing left in Spanish and nothing sticking out
+    function traverse(L, check) { // every view and interactive state a reader can reach, in the current language
+      let left = 0, tips = 0;
+      overview(); flush(); i18nFlush();
+      left += check(document.body, `${L}: overview`); overflow(`${L}: overview`);
+      click($("#routes-btn"), "routes button"); left += check($("#routes-menu"), `${L}: routes`); click($("#routes-btn"), "routes button");
+      for (const b of D.blocks) { openBlock(b.id); flush(); i18nFlush(); hoverAll($("#map")); left += check($("#map"), `${L}: ${b.id}`) + check($("#crumbs"), `${L}: ${b.id}`); }
+      for (const sid of ORDER) {
+        selectStep(sid); flush(); i18nFlush();
+        const det = $("#detail");
+        for (const fig of $$('.visual[data-kind="schema"]', det)) {
+          for (const id of $$(".chip[data-variant]", fig).map((c) => c.dataset.variant)) {
+            $(`.chip[data-variant="${id}"]`, fig).dispatchEvent(new MouseEvent("click", { bubbles: true })); flush(); i18nFlush();
+            for (const part of $$(".apart", fig).map((g) => g.dataset.part)) {
+              $(`.apart[data-part="${part}"]`, fig).dispatchEvent(new MouseEvent("click", { bubbles: true })); i18nFlush();
+              left += check($(".schema-panel", fig), `${L}: ${sid} ${id}.${part}`);
+            }
+            left += check(fig, `${L}: ${sid} ${id}`);
+          }
+          for (const node of $$(".snode", fig).map((g) => g.dataset.node)) {
+            const g = $(`.snode[data-node="${node}"]`, fig);
+            if (g) { g.dispatchEvent(new MouseEvent("click", { bubbles: true })); i18nFlush(); left += check($(".schema-panel", fig), `${L}: ${sid} node ${node}`); }
+          }
+        }
+        for (const fig of $$('.visual[data-kind="hierarchy"]', det)) for (const c of $$(".chip[data-block]", fig)) { c.dispatchEvent(new MouseEvent("click", { bubbles: true })); flush(); i18nFlush(); left += check(fig, `${L}: ${sid} fold`); }
+        for (const fig of $$('.visual[data-kind="waveform"]', det)) for (const c of $$(".chain-step, .cev.haswin", fig)) { c.dispatchEvent(new MouseEvent("click", { bubbles: true })); flush(); i18nFlush(); left += check(fig, `${L}: ${sid} wave`); }
+        hoverAll(det, () => { i18nFlush(); tips += 1; left += check(tip, `${L}: ${sid} tooltip`); });
+        left += check(det, `${L}: ${sid}`) + check($("#map"), `${L}: ${sid} map`) + check($("#crumbs"), `${L}: ${sid} crumbs`);
+        overflow(`${L}: ${sid}`);
+      }
+      for (const r of D.routes) { startRoute(r.id); i18nFlush(); left += check($("#routebar"), `${L}: routebar`); routeGo(1); i18nFlush(); left += check($("#routebar"), `${L}: routebar`); }
+      state.route = null;
+      openSearch(); $("#search-input").value = "zscore"; $("#search-input").dispatchEvent(new Event("input")); i18nFlush();
+      left += check($("#search"), `${L}: search`); closeSearch();
+      if (D.debug) { click($("#debug-btn"), "debug button"); i18nFlush(); left += check($("#debug-view"), `${L}: debug`); }
+      overview(); i18nFlush();
+      return { steps: ORDER.length, tooltips: tips, leftovers: left };
+    }
+    if (HARVEST) {
+      ["Tema: automático", "Tema: claro", "Tema: oscuro", "Copiado: texto", "Copia con Ctrl+C:"].forEach((t) => trString(t));
+      counts2.harvest = traverse("es", () => 0);
+      const pre = h("pre", { id: "harvest-out", translate: "no" });
+      pre.textContent = JSON.stringify([...HARVEST]);
+      document.body.appendChild(pre);
+    } else {
+      counts2.langs = {};
+      const seenLeft = new Set();
+      const leftovers = (root, where) => {
+        if (!root) return 0;
+        const bad = new Set(), w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+        let n;
+        while ((n = w.nextNode())) {
+          const pe = n.parentElement;
+          if (!pe || skipped(pe) || !LETTERS.test(n.data)) continue;
+          if (/^\s*(NaN|undefined)\s*$|\bundefined\b|\{\d+\}/.test(n.data)) bad.add(`raw «${n.data.trim().slice(0, 60)}»`);
+          else if (looksSpanish(n.data)) bad.add(`«${n.data.trim().slice(0, 70)}»`);
+        }
+        for (const el of [root, ...$$("*", root)]) {
+          if (skipped(el)) continue;
+          for (const a of T_ATTRS) { const v = el.getAttribute(a); if (v && (looksSpanish(v) || /\bundefined\b/.test(v))) bad.add(`@${a} «${v.slice(0, 60)}»`); }
+        }
+        bad.forEach((b) => { const k = `${LANG}|${b}`; if (!seenLeft.has(k)) { seenLeft.add(k); expect(false, `${where}: sin traducir ${b}`); } });
+        return bad.size;
+      };
+      const pickLang = (l) => { click($(`.lang-btn[data-lang="${l}"]`), `language ${l}`); i18nFlush(); };
+      // state survives: a schema with a non-default model and an architecture part open, then a fold of the hierarchy
+      const withVis = (pred) => ORDER.find((id) => stepVisuals(D.steps[id]).some(pred));
+      const sStep = withVis((v) => v.kind === "schema" && SH.schemas && SH.schemas[v.ref] && (SH.schemas[v.ref].variants || []).some((x) => x.arch));
+      if (sStep) {
+        selectStep(sStep); flush();
+        const fig = $("#detail .arch").closest(".visual"), ids = $$(".chip[data-variant]", fig).map((c) => c.dataset.variant), pick = ids[Math.min(3, ids.length - 1)];
+        $(`.chip[data-variant="${pick}"]`, fig).dispatchEvent(new MouseEvent("click", { bubbles: true })); flush();
+        $('.apart[data-part="out"]', fig).dispatchEvent(new MouseEvent("click", { bubbles: true }));
+        pickLang("en"); flush();
+        const fig2 = $("#detail .arch") && $("#detail .arch").closest(".visual");
+        expect($("#detail").dataset.step === sStep && !!fig2 && $(".arch", fig2).dataset.model === pick && $(`.chip[data-variant="${pick}"]`, fig2).getAttribute("aria-checked") === "true" &&
+          $('.apart[data-part="out"]', fig2).classList.contains("sel") && !!$(".schema-panel .ln.hit", fig2), `language: ${sStep} keeps model ${pick} and its open part`);
+        expect(writeHash.last.includes(`s=${sStep}`) && writeHash.last.includes("lang=en") && document.documentElement.lang === "en", "language: hash and <html lang>");
+        let stored = "en";
+        try { stored = localStorage.getItem("viewer-lang"); } catch (e) { stored = "en"; }
+        expect(stored === "en", "language: preference stored");
+        counts2.lang_state = 1;
+        pickLang("es");
+      }
+      const hStep = withVis((v) => v.kind === "hierarchy" && v.mode !== "tree");
+      if (hStep) {
+        selectStep(hStep); flush();
+        const fig = $('#detail .visual[data-kind="hierarchy"] .chip[data-block]').closest(".visual"), last = $$(".chip[data-block]", fig).length - 1;
+        $(`.chip[data-block="${last}"]`, fig).dispatchEvent(new MouseEvent("click", { bubbles: true })); flush();
+        pickLang("ja"); flush();
+        const fig2 = $('#detail .visual[data-kind="hierarchy"] .chip[data-block]').closest(".visual");
+        expect($("#detail").dataset.step === hStep && $(`.chip[data-block="${last}"]`, fig2).getAttribute("aria-checked") === "true", `language: ${hStep} keeps fold ${last}`);
+        counts2.lang_state += 1;
+        pickLang("es");
+      }
+      for (const L of ["en", "ja", "zh", "es"]) {
+        pickLang(L);
+        expect(document.documentElement.lang === L && $(`.lang-btn[data-lang="${L}"]`).getAttribute("aria-pressed") === "true" && writeHash.last.includes(`lang=${L}`), `${L}: switch (html lang ${document.documentElement.lang}, hash ${writeHash.last})`);
+        counts2.langs[L] = traverse(L, leftovers);
+      }
+    }
+    const srcs = [...new Set(Object.values(D.steps).flatMap((st) => (st.figures || []).flatMap((f) => [f.src, f.src_dark].filter(Boolean))))];
+    Promise.all(srcs.map((src) => new Promise((ok) => { const im = new Image(); im.onload = () => ok(im.naturalWidth > 0); im.onerror = () => ok(false); im.src = src; })))
+      .then((loaded) => {
+        loaded.forEach((good, i) => { expect(good, `figure ${srcs[i]} does not load`); if (good) counts2.figures_loaded += 1; });
+        const out = $("#selftest-result");
+        out.hidden = false;
+        const lang = (x) => (/sin traducir raw/.test(x) ? 1 : /sin traducir/.test(x) ? 2 : 0);
+        problems.sort((x, y) => lang(x) - lang(y)); // structural problems first
+        out.textContent = JSON.stringify({ ok: problems.length === 0, problems: problems.slice(0, 40), n_problems: problems.length, n_untranslated: problems.filter((x) => lang(x) === 2).length, counts: counts2 }, null, 1);
+        document.title = problems.length ? "SELFTEST FAIL" : "SELFTEST OK";
+      });
+  }
+})();
