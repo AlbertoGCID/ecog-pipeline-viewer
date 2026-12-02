@@ -15,7 +15,7 @@
   const blockOf = Object.fromEntries(D.blocks.map((b) => [b.id, b]));
   const ORDER = D.blocks.flatMap((b) => b.paths.flatMap((p) => p.steps));
   const KIND = { caller: "Lo llama", delegate: "Delega en", config: "Configuración", input: "Recibe de una etapa anterior", output: "Produce" };
-  const state = { block: null, step: null, route: null, ri: 0, debug: false };
+  const state = { block: null, step: null, route: null, ri: 0, debug: false, view: null, rep: null };
   const mounted = []; // charts to redraw on resize
   const SVGNS = "http://www.w3.org/2000/svg";
 
@@ -267,6 +267,96 @@
     return /[áéíóúñÁÉÍÓÚÑ¿¡]/.test(plain) || ES_STRONG.test(plain) || (plain.match(ES_WEAK) || []).length >= 2;
   }
 
+  // ------------------------------------------------------------------ curated four-language texts (content.toml)
+  // Home page, help popovers, drawers, representations and comparison are written in the four languages at build time
+  // and rendered directly in the reading language, inside translate="no" containers (no catalogue lookup).
+  const C = D.content || { ui: {}, help: {}, intro: {}, reps: {}, mp: { rq: [], h: [] } };
+  const REP = D.reps && D.reps.order && D.reps.order.length ? D.reps : null;
+  const XREFS = D.refs || {};
+  const pick = (o) => (o == null ? undefined : typeof o === "string" ? o : (o[LANG] ?? o.en ?? o.es));
+  function T(key, ...args) {
+    const o = C.ui[key];
+    return String(o ? pick(o) : key).replace(/\{(\d+)\}/g, (_, i) => (args[+i] ?? ""));
+  }
+  const tn = (tag, attrs, text) => { const e = h(tag, { translate: "no", ...(attrs || {}) }); if (text !== undefined) e.textContent = text; return e; };
+  const repName = (id) => (pick(C.reps[id]) || {}).name || id;
+  const repBody = (id) => (pick(C.reps[id]) || {}).body || "";
+  const numL = (v, d = 1) => (v == null || Number.isNaN(v) ? "—" : Number(v).toLocaleString(fmtLocale(), { minimumFractionDigits: d, maximumFractionDigits: d }));
+  const pct = (v) => (v == null ? "—" : `${numL(v * 100, 1)} %`);
+  const intL = (v) => (v == null ? "—" : Number(v).toLocaleString(fmtLocale()));
+  const statTxt = (st, f = pct) => (!st || !st.n ? "—" : st.n >= 2 && st.sd != null ? `${f(st.mean)} ± ${f(st.sd)}` : f(st.mean));
+  const repColor = (id) => `var(--rep-${(REP ? REP.order.indexOf(id) : 0) % 6 + 1})`;
+
+  // ---- contextual help (?): what it is, where it comes from, how to read it
+  const pop = $("#helppop");
+  let popPinned = null;
+  function placePop(anchor) {
+    const a = anchor.getBoundingClientRect(), r = pop.getBoundingClientRect(), vw = document.documentElement.clientWidth;
+    let x = Math.min(Math.max(8, a.left), vw - r.width - 8), y = a.bottom + 6;
+    if (y + r.height > window.innerHeight - 8) y = Math.max(8, a.top - r.height - 6);
+    pop.style.left = `${Math.max(8, x)}px`; pop.style.top = `${y}px`;
+  }
+  function showHelp(anchor, key) {
+    const H = pick(C.help[key]);
+    if (!H) return;
+    pop.innerHTML = "";
+    pop.appendChild(tn("div", { class: "hp-title" }, H.t));
+    for (const [lab, f] of [["help_what", "what"], ["help_src", "src"], ["help_read", "read"]]) {
+      pop.appendChild(add(h("div", { class: "hp-row" }), tn("b", {}, T(lab)), tn("span", {}, H[f])));
+    }
+    pop.hidden = false;
+    pop.dataset.help = key;
+    $$("button.help[aria-expanded='true']").forEach((b) => b.setAttribute("aria-expanded", "false"));
+    anchor.setAttribute("aria-expanded", "true");
+    placePop(anchor);
+  }
+  function hideHelp() { pop.hidden = true; popPinned = null; $$("button.help[aria-expanded='true']").forEach((b) => b.setAttribute("aria-expanded", "false")); }
+  function helpBtn(key) {
+    const H = pick(C.help[key]);
+    if (!H) return null;
+    const b = h("button", { type: "button", class: "help", "data-help": key, translate: "no", "aria-label": T("help_aria", H.t), "aria-expanded": "false" }, "?");
+    b.addEventListener("pointerenter", () => { if (!popPinned) showHelp(b, key); });
+    b.addEventListener("pointerleave", () => { if (!popPinned) { pop.hidden = true; b.setAttribute("aria-expanded", "false"); } });
+    b.addEventListener("click", (e) => {
+      e.preventDefault(); e.stopPropagation();
+      if (popPinned === b) hideHelp(); else { popPinned = b; showHelp(b, key); }
+    });
+    return b;
+  }
+  document.addEventListener("click", (e) => { if (popPinned && !pop.contains(e.target) && !e.target.closest("button.help")) hideHelp(); });
+  window.addEventListener("scroll", () => { if (!pop.hidden && !popPinned) pop.hidden = true; else if (popPinned && popPinned.isConnected) placePop(popPinned); }, { passive: true });
+  const withHelp = (el, key) => { const b = helpBtn(key); if (b) el.appendChild(b); return el; };
+
+  // ---- drawers: audit and bibliography, closed by default
+  const SHIELD = '<svg aria-hidden="true" width="13" height="15" viewBox="0 0 14 16"><path d="M7 0 L14 3 L14 8 C14 12 11 15 7 16 C3 15 0 12 0 8 L0 3 Z" class="shield"/></svg>';
+  function drawer(cls, title, hint, helpKey, kids, icon = "") {
+    const d = h("details", { class: `drawer ${cls}` });
+    const sum = h("summary", { translate: "no" }, icon);
+    add(sum, tn("span", { class: "dr-title" }, title), hint ? tn("span", { class: "dr-hint" }, hint) : null, helpBtn(helpKey));
+    d.appendChild(sum);
+    d.appendChild(add(h("div", { class: "dr-inner" }), kids));
+    return d;
+  }
+  const auditDrawer = (kids) => drawer("audit-drawer", T("audit_title"), T("audit_hint"), "audit", kids, SHIELD);
+  function refCard(r) {
+    const c = h("article", { class: "ref-card", "data-ref": r.id, translate: "no" });
+    add(c, tn("div", { class: "ref-title" }, r.title), tn("div", { class: "ref-authors" }, r.authors));
+    const cit = add(h("div", { class: "ref-cite", translate: "no" }), document.createTextNode(`${r.citation} · `));
+    const link = /^10\./.test(r.doi) ? `https://doi.org/${r.doi}` : /^https?:\/\//.test(r.doi) ? r.doi : null;
+    cit.appendChild(link ? h("a", { href: link, target: "_blank", rel: "noopener noreferrer" }, esc(r.doi)) : document.createTextNode(r.doi));
+    c.appendChild(cit);
+    c.appendChild(add(h("blockquote", { class: "ref-quote", translate: "no" }), tn("mark", {}, r.quote)));
+    c.appendChild(add(h("div", { class: "ref-loc" }), tn("span", { class: "rl-k" }, T("biblio_where")), tn("span", { class: "rl-v" }, [r.chapter || "—", r.section, r.page].join(" · "))));
+    c.appendChild(add(h("div", { class: "ref-why" }), tn("b", {}, `${T("biblio_why")}: `), tn("span", {}, pick(r.rationale))));
+    c.appendChild(tn("div", { class: "ref-ok" }, `✓ ${T("biblio_verified")}`));
+    return c;
+  }
+  function refsDrawer(list) {
+    if (!list || !list.length) return null;
+    return drawer("refs-drawer", T("biblio_title"), T("biblio_hint", list.length), "refs", [add(h("div", { class: "refs", translate: "no" }), list.map(refCard))],
+      '<span class="dr-icon" aria-hidden="true">❝</span>');
+  }
+
   // ------------------------------------------------------------------ tooltip
   const tip = $("#tooltip");
   function showTip(ev, title, rows) {
@@ -350,6 +440,7 @@
     head.appendChild(h("span", { class: "where" }, (fn ? `<span class="fn">${esc(fn)}</span>` : "") + esc(`${ref.file}:${ref.line}`) +
       (ref.func_range ? ` <span class="range">función en líneas ${ref.func_range[0]}–${ref.func_range[1]}</span>` : "")));
     head.appendChild(codeActions(ref, ref.abs ? `${ref.abs}:${ref.line}` : `${ref.file}:${ref.line}`));
+    withHelp(head, "code");
     box.appendChild(head);
     const pre = h("pre", { class: "code", tabindex: "0" });
     const html = highlightLines(ref.snippet.map((l) => l.t), ref.lang);
@@ -388,7 +479,7 @@
   // ------------------------------------------------------------------ charts
   function figure(title, caption, draw, tableHead, tableRows) {
     const fig = h("figure", { class: "chart" });
-    fig.appendChild(h("figcaption", { class: "chart-title" }, esc(title)));
+    fig.appendChild(withHelp(h("figcaption", { class: "chart-title" }, esc(title)), "traces"));
     const host = h("div", { class: "chart-host" });
     fig.appendChild(host);
     if (caption) fig.appendChild(h("p", { class: "chart-caption" }, md(caption)));
@@ -622,7 +713,7 @@
   const intEs = (n) => Number(n).toLocaleString(fmtLocale());
   function vshell(v) {
     const fig = h("figure", { class: "chart visual", "data-kind": v.kind, "data-side": v.side || "" });
-    fig.appendChild(h("figcaption", { class: "vhead" }, `<span class="vside">${esc(SIDE_LABEL[v.side] || "")}</span>${kindBadge(v.kind)}<span class="vtitle">${esc(v.title || "")}</span>`));
+    fig.appendChild(withHelp(h("figcaption", { class: "vhead" }, `<span class="vside">${esc(SIDE_LABEL[v.side] || "")}</span>${kindBadge(v.kind)}<span class="vtitle">${esc(v.title || "")}</span>`), `v_${v.kind}`));
     return fig;
   }
   function mount(host, draw) {
@@ -1796,12 +1887,14 @@
     map.innerHTML = "";
     map.className = "map" + (state.block ? " expanded" : " overview");
     if (!state.block) {
-      map.appendChild(h("p", { class: "legend" }, "Cinco bloques en orden de ejecución. Pulsa uno para ver sus caminos y pasos; los pasos con escudo son puntos críticos de auditoría."));
-      const host = h("div", { class: "flow-host" });
+      map.appendChild(add(h("div", { class: "sec-head", translate: "no" }), tn("h2", {}, T("pipeline_title")), helpBtn("flow")));
+      map.appendChild(tn("p", { class: "legend" }, T("pipeline_legend")));
+      const host = h("div", { class: "flow-host clickable-hint" });
       map.appendChild(host);
       const entry = { host, draw: () => renderFlow(host) };
       mounted.push(entry);
       requestAnimationFrame(() => { host.innerHTML = ""; host.appendChild(renderFlow(host)); });
+      if (REP) map.appendChild(repCards());
       return;
     }
     const strip = h("div", { class: "strip", role: "tablist", "aria-label": "Bloques" });
@@ -1819,8 +1912,10 @@
         bi > 0 ? btn(`◀ ${esc(D.blocks[bi - 1].title)}`, () => openBlock(D.blocks[bi - 1].id)) : null,
         bi < D.blocks.length - 1 ? btn(`${esc(D.blocks[bi + 1].title)} ▶`, () => openBlock(D.blocks[bi + 1].id)) : null,
         btn("Vista general", overview, "btn btn-small btn-accent", { "data-overview": "1" }))));
+    if (REP && state.rep !== REP.order[0] && !state.step) exp.appendChild(repBanner());
+    if (REP && b.id === "res") exp.appendChild(add(h("div", { class: "res-cmp", translate: "no" }), btn(esc(T("res_cmp")), openCmp, "btn btn-small btn-accent", { "data-open-cmp": "1" })));
     const host = h("div", { class: "lanes-host" });
-    exp.appendChild(host);
+    exp.appendChild(withHelp(add(h("div", { class: "lanes-wrap" }), host), "lanes"));
     exp.appendChild(h("p", { class: "legend small" }, "Flechas continuas: orden dentro del camino. Discontinuas (al pasar el ratón o seleccionar): un paso recibe datos de otro camino."));
     map.appendChild(exp);
     const entry = { host, draw: () => renderLanes(b, host) };
@@ -1831,13 +1926,13 @@
   // ------------------------------------------------------------------ integrity card (overview)
   function renderIntegrity() {
     const sec = $("#integrity");
-    sec.hidden = !!(state.block || state.debug);
+    sec.hidden = !!(state.block || state.debug || state.view);
     if (sec.hidden) return;
     sec.innerHTML = "";
     const nChecks = Object.values(D.steps).reduce((a, x) => a + x.checks.length, 0);
     const nAudit = Object.values(D.steps).filter((x) => x.audit).length;
     const files = META.pipeline_files || [];
-    const card = h("div", { class: "card integrity-card" });
+    const card = h("div", { class: "integrity-card" });
     add(card, h("h2", {}, "Integridad de la evidencia"),
       add(h("div", { class: "stats" }),
         h("div", { class: "stat" }, `<b>${nChecks}</b><span>comprobaciones recalculadas desde los artefactos, todas superadas</span>`),
@@ -1853,15 +1948,18 @@
         `<dt>Configuración</dt><dd>${esc(META.configs || "")}</dd>` +
         (META.samples && META.samples.recording ? `<dt>Ensayos de muestra</dt><dd>${esc(META.samples.train_trials.map((t) => t.split("_").pop()).join(", "))} de <code>${esc(META.samples.recording)}</code> (entrenamiento) · primeros ${META.samples.test_trials.length} de prueba del bloque 1 · unidad <code>${esc(META.samples.unit)}</code></dd>` : "")),
       more(`Archivos del pipeline comprobados (${files.length})`, [table(["Archivo", "SHA-256", ""], files.map((f) => [f.file, f.sha256, f.ok ? "✓" : "✗"]), esc)]));
-    sec.appendChild(card);
+    withHelp(card.querySelector("h2"), "integrity");
+    const d = drawer("audit-drawer integrity-drawer", T("audit_title"), T("integrity_short", nChecks, files.filter((f) => f.ok).length, files.length), "audit", [card], SHIELD);
+    sec.appendChild(d);
   }
 
   // ------------------------------------------------------------------ crumbs and route bar
   function renderCrumbs() {
     const c = $("#crumbs");
     c.innerHTML = "";
-    const parts = [["Vista general", state.block || state.debug ? overview : null]];
+    const parts = [["Vista general", state.block || state.debug || state.view ? overview : null]];
     if (state.debug) parts.push(["Depuración", null]);
+    if (state.view) parts.push([state.view === "rep" ? T("rep_view", state.rep) : T("cmp_title"), null]);
     if (state.block) {
       parts.push([blockOf[state.block].title, state.step ? () => openBlock(state.block) : null]);
       if (state.step) { parts.push([D.steps[state.step].path, () => openBlock(state.block)]); parts.push([D.steps[state.step].title, null]); }
@@ -1891,7 +1989,7 @@
     if (t.type === "table") {
       const kids = [table(t.head, t.rows, esc)];
       if (t.caption) kids.push(h("p", { class: "chart-caption" }, md(t.caption)));
-      return add(h("div", { class: "trace" + (t.sample ? " sample" : "") }), h("div", { class: "trace-title" }, (t.sample ? '<span class="tag">muestra real</span>' : '<span class="tag agg">agregado</span>') + esc(t.title)), kids);
+      return add(h("div", { class: "trace" + (t.sample ? " sample" : "") }), withHelp(add(h("div", { class: "trace-head" }), h("div", { class: "trace-title" }, (t.sample ? '<span class="tag">muestra real</span>' : '<span class="tag agg">agregado</span>') + esc(t.title))), "traces"), kids);
     }
     if (t.type === "chart" && CHARTS[t.chart]) return CHARTS[t.chart](t);
     return null;
@@ -1915,18 +2013,6 @@
     box.appendChild(ul);
     return box;
   }
-  function referencesBlock(refs) {
-    const ol = h("ol", { class: "refs" });
-    for (const r of refs) {
-      const li = h("li", { id: r.id ? `ref-${r.id}` : null });
-      li.appendChild(h("div", { class: "ref-cite", translate: "no" }, esc(r.citation || r.id || "")));
-      if (r.rationale) li.appendChild(h("div", { class: "ref-why" }, md(r.rationale)));
-      const link = r.doi_or_url ? (/^10\./.test(r.doi_or_url) ? `https://doi.org/${r.doi_or_url}` : r.doi_or_url) : null;
-      if (link && /^https?:\/\//.test(link)) li.appendChild(h("a", { href: link, target: "_blank", rel: "noopener noreferrer", translate: "no" }, esc(r.doi_or_url)));
-      ol.appendChild(li);
-    }
-    return ol;
-  }
   function renderDetail() {
     const box = $("#detail");
     if (!state.step) { box.hidden = true; box.innerHTML = ""; return; }
@@ -1935,7 +2021,8 @@
     box.innerHTML = "";
     box.classList.remove("enter"); void box.offsetWidth; box.classList.add("enter");
     box.dataset.step = st.id;
-    add(box, h("div", { class: "where-am-i" }, `${esc(blockOf[st.block].title)} › ${esc(st.path)}`), h("h2", {}, esc(st.title)), h("p", { class: "summary" }, md(st.summary)));
+    add(box, h("div", { class: "where-am-i" }, `${esc(blockOf[st.block].title)} › ${esc(st.path)}`), withHelp(h("h2", {}, esc(st.title)), "step"), h("p", { class: "summary" }, md(st.summary)));
+    if (REP && state.rep !== REP.order[0]) box.appendChild(repBanner());
     if (st.io) {
       const kb = (k) => (k ? `<button type="button" class="vk-link" data-vk="${esc(k)}" title="Ir a su representación">${kindBadge(k)}</button> ` : "");
       const k = st.io.kinds || {};
@@ -1944,7 +2031,7 @@
         const t = $(`#detail .visual[data-kind="${b.dataset.vk}"]`);
         if (t) { t.scrollIntoView({ block: "center", behavior: "smooth" }); t.classList.toggle("flash", false); void t.offsetWidth; t.classList.add("flash"); }
       }));
-      box.appendChild(io);
+      box.appendChild(withHelp(add(h("div", { class: "io-wrap" }), io), "io"));
     }
     for (const [k, name] of [["trial", "Ensayo de ejemplo"], ["rf", "Unidad de ejemplo"]]) {
       if (st.examples && st.examples[k]) box.appendChild(h("div", { class: "example" }, `<b>${name}:</b> ${md(st.examples[k])}`));
@@ -1953,59 +2040,398 @@
     const vis = stepVisuals(st);
     if (vis.length) {
       const sec = h("section", { class: "repr", "aria-label": "Representación de los datos" });
-      sec.appendChild(h("h3", {}, "Representación de los datos"));
+      sec.appendChild(withHelp(h("h3", {}, "Representación de los datos"), "visuals"));
       const grid = h("div", { class: "visuals" });
       vis.forEach((v, k) => { VKEY = `${st.id}#${k}`; const el = visualBlock(v, st); VKEY = null; if (el) grid.appendChild(el); });
       sec.appendChild(grid);
       box.appendChild(sec);
     }
-    // 1. audit: what to verify, real micro-traces, recomputed checks
-    if (st.audit || st.traces.length || st.checks.length) {
-      const sec = h("section", { class: "audit", "aria-label": "Auditoría" });
-      sec.appendChild(h("h3", {}, "Auditoría: antes y después, con valores reales"));
-      if (st.audit) sec.appendChild(h("div", { class: "audit-goal" }, `<svg aria-hidden="true" width="16" height="18" viewBox="0 0 14 16"><path d="M7 0 L14 3 L14 8 C14 12 11 15 7 16 C3 15 0 12 0 8 L0 3 Z" class="shield"/></svg><span><b>Qué se audita:</b> <span class="audit-text">${md(st.audit)}</span></span>`));
-      if (st.checks.length) sec.appendChild(checksBlock(st.checks));
-      const grid = h("div", { class: "traces" });
-      st.traces.forEach((t) => { const el = traceBlock(t); if (el) grid.appendChild(el); });
-      if (grid.children.length) sec.appendChild(grid);
+    // 1. real values: the micro-traces (sample trials and aggregates), visible
+    const grid = h("div", { class: "traces" });
+    st.traces.forEach((t) => { const el = traceBlock(t); if (el) grid.appendChild(el); });
+    if (grid.children.length) {
+      const sec = h("section", { class: "real", "aria-label": T("traces_title") });
+      sec.appendChild(add(h("div", { class: "sec-head", translate: "no" }), tn("h3", {}, T("traces_title")), helpBtn("traces")));
+      sec.appendChild(grid);
       box.appendChild(sec);
     }
-    // 2. essential code and direct dependencies
+    // 2. essential code and direct dependencies, in a drawer
     const cols = h("div", { class: "cols" });
-    const left = add(h("div", { class: "main-code" }), h("h3", {}, "Código esencial"), codeBlock(st.main, st.main.label));
+    const left = add(h("div", { class: "main-code" }), withHelp(h("h3", {}, "Código esencial"), "code"), codeBlock(st.main, st.main.label));
     const right = h("div", { class: "deps" });
-    right.appendChild(h("h3", {}, "Dependencias directas"));
+    right.appendChild(withHelp(h("h3", {}, "Dependencias directas"), "deps"));
     for (const kind of ["caller", "delegate", "config", "input", "output"]) st.deps.filter((d) => d.kind === kind).forEach((d) => right.appendChild(depBlock(d)));
     add(cols, left, right);
-    box.appendChild(cols);
+    const codeKids = [cols];
     for (const x of st.extras) {
       if (x.type === "tomls") {
-        box.appendChild(more(x.title, x.items.map((it, i) => more(`${i ? `${i}. ` : ""}${esc(it.label)} <span class="dloc">${esc(it.relpath)}</span>`, [codeBlock(it.item)], false, "more toml")), false, "more extra-tomls"));
+        codeKids.push(more(x.title, x.items.map((it, i) => more(`${i ? `${i}. ` : ""}${esc(it.label)} <span class="dloc">${esc(it.relpath)}</span>`, [codeBlock(it.item)], false, "more toml")), false, "more extra-tomls"));
       } else if (x.type === "chain") {
         const ol = h("ol", { class: "chainlist" });
         x.items.forEach((it) => ol.appendChild(add(h("li"), more(md(it.label), [itemBlock(it.item)], false, "more chainitem"))));
         const kids = [ol];
         if (x.next) kids.push(btn(`Seguir hasta: ${esc(D.steps[x.next].title)} →`, () => selectStep(x.next, { from: "dep" }), "btn btn-small btn-accent", { "data-goto": x.next }));
-        box.appendChild(more(x.title, kids, false, "more extra-chain"));
+        codeKids.push(more(x.title, kids, false, "more extra-chain"));
       } else if (x.type === "table") {
-        box.appendChild(more(x.title, [x.legend ? h("p", { class: "legend" }, esc(x.legend)) : null, table(x.head, x.rows.map((r) => r.map((c) => "`" + c + "`")))].filter(Boolean)));
+        codeKids.push(more(x.title, [x.legend ? h("p", { class: "legend" }, esc(x.legend)) : null, table(x.head, x.rows.map((r) => r.map((c) => "`" + c + "`")))].filter(Boolean)));
       }
     }
-    // 3. evidence from the run
+    box.appendChild(drawer("code-drawer", T("code_title"), T("code_hint"), "code", codeKids, '<span class="dr-icon" aria-hidden="true">{ }</span>'));
+    // 3. audit and verification, in a drawer: what is audited, recomputed checks, hashes, evidence from the run
+    const auditKids = [];
+    if (st.audit) auditKids.push(h("div", { class: "audit-goal" }, `<svg aria-hidden="true" width="16" height="18" viewBox="0 0 14 16"><path d="M7 0 L14 3 L14 8 C14 12 11 15 7 16 C3 15 0 12 0 8 L0 3 Z" class="shield"/></svg><span><b>Qué se audita:</b> <span class="audit-text">${md(st.audit)}</span></span>`));
+    if (st.checks.length) auditKids.push(withHelp(add(h("div", { class: "checks-wrap" }), checksBlock(st.checks)), "checks"));
+    const shaRow = (META.pipeline_files || []).find((f) => f.file === st.main.file);
+    if (shaRow) auditKids.push(withHelp(add(h("dl", { class: "kv sha-row", translate: "no" }), tn("dt", {}, "SHA-256"), add(h("dd"), tn("code", {}, shaRow.sha256), tn("span", { class: "muted" }, ` ${shaRow.ok ? "✓" : "✗"} ${st.main.file}`))), "sha"));
     if (st.evidence.length) {
-      box.appendChild(h("h3", {}, "Evidencia del run"));
-      box.appendChild(itemBlock(st.evidence[0]));
-      if (st.evidence.length > 1) box.appendChild(more(`Más evidencia (${st.evidence.length - 1})`, st.evidence.slice(1).map(itemBlock)));
+      auditKids.push(withHelp(h("h3", {}, "Evidencia del run"), "evidence"));
+      auditKids.push(itemBlock(st.evidence[0]));
+      if (st.evidence.length > 1) auditKids.push(more(`Más evidencia (${st.evidence.length - 1})`, st.evidence.slice(1).map(itemBlock)));
     }
-    // 4. bibliography (phase 3): only when the step has references
-    if (st.references && st.references.length) {
-      box.appendChild(h("h3", {}, "Respaldo bibliográfico"));
-      box.appendChild(referencesBlock(st.references));
-    }
+    if (auditKids.length) box.appendChild(auditDrawer(auditKids));
+    // 4. bibliographic support, in a drawer: only when the step has verified references
+    const rd = refsDrawer(st.references);
+    if (rd) box.appendChild(rd);
     const i = ORDER.indexOf(st.id);
     box.appendChild(add(h("div", { class: "stepnav" }),
       i > 0 ? btn(`◀ Antes se ejecuta: ${esc(D.steps[ORDER[i - 1]].title)}`, () => selectStep(ORDER[i - 1]), "btn btn-small", { "data-nav": "prev" }) : h("span"),
       i < ORDER.length - 1 ? btn(`Después se ejecuta: ${esc(D.steps[ORDER[i + 1]].title)} ▶`, () => selectStep(ORDER[i + 1]), "btn btn-small", { "data-nav": "next" }) : h("span")));
+  }
+
+  // ------------------------------------------------------------------ home page: scientific context (content.toml + Master Plan §5–§6)
+  function renderHome() {
+    const sec = $("#home");
+    sec.hidden = !!(state.block || state.debug || state.view);
+    if (sec.hidden) { sec.innerHTML = ""; return; }
+    sec.innerHTML = "";
+    const I = C.intro;
+    sec.appendChild(add(h("div", { class: "sec-head" }), tn("h2", {}, T("home_context")), helpBtn("intro")));
+    const grid = h("div", { class: "qgrid" });
+    for (const k of ["what", "prove", "how", "why"]) {
+      const card = add(h("article", { class: "qcard", "data-q": k }), tn("h3", {}, pick(I[`${k}_t`])), tn("p", {}, pick(I[k])));
+      if (k === "why") card.appendChild(add(h("ul", { class: "why-list" }), (pick(I.why_list) || []).map((t) => tn("li", {}, t))));
+      grid.appendChild(card);
+    }
+    sec.appendChild(grid);
+    const mp = h("div", { class: "mp" });
+    for (const [key, title] of [["rq", "rq_title"], ["h", "h_title"]]) {
+      const ol = h("ol", { class: "mp-items" });
+      for (const it of C.mp[key]) {
+        const li = add(h("li", { "data-id": it.id }), tn("b", { class: "mp-id" }, `${it.id} — ${pick(it.title)}`));
+        for (const b of pick(it.blocks) || []) {
+          if (b.p) li.appendChild(tn("p", {}, b.p));
+          else if (b.q) li.appendChild(tn("blockquote", {}, b.q));
+          else if (b.ul) li.appendChild(add(h("ul"), b.ul.map((x) => tn("li", {}, x))));
+        }
+        ol.appendChild(li);
+      }
+      const d = drawer(`mp-list`, T(title), String(C.mp[key].length), "mp", [tn("p", { class: "legend small" }, T("mp_note")), ol]);
+      d.dataset.mp = key;
+      mp.appendChild(d);
+    }
+    sec.appendChild(mp);
+    const ir = refsDrawer(XREFS.intro);
+    if (ir) sec.appendChild(ir);
+    sec.appendChild(add(h("div", { class: "click-hint", role: "note" }),
+      h("span", { class: "ch-icon", "aria-hidden": "true" }, '<svg width="22" height="22" viewBox="0 0 24 24"><path d="M9 3v10.5l-2.2-2.1a1.6 1.6 0 0 0-2.3 2.3L9.8 19c.9.9 2.1 1.4 3.4 1.4h1.6a4.8 4.8 0 0 0 4.8-4.8V10a1.5 1.5 0 0 0-3 0V9a1.5 1.5 0 0 0-3 0v-.5a1.5 1.5 0 0 0-3 0V3a1.5 1.5 0 0 0-3 0z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>'),
+      add(h("div"), tn("b", {}, T("click_title")), tn("p", {}, T("click_body")))));
+  }
+
+  // ------------------------------------------------------------------ representations (RUN-0016, RUN-0017 and later runs in outputs/)
+  const statusTxt = (it) => (it.status === "approved" ? T("st_approved") : T("st_provisional"));
+  function prelimNote() {
+    return add(h("div", { class: "prelim", role: "note", translate: "no" }), add(h("div", { class: "prelim-head" }), tn("b", {}, T("prelim")), helpBtn("prelim")),
+      tn("p", {}, T("prelim_body", (REP.authorised_blocks || []).join(", ") || "—")));
+  }
+  function repCards() {
+    const it = REP.items[state.rep];
+    const row = h("div", { class: "rep-cards", translate: "no" });
+    const card = (cls, onOpen, kids, attrs = {}) => {
+      const c = h("div", { class: `card rep-card ${cls}`, role: "button", tabindex: "0", ...attrs });
+      add(c, kids);
+      c.addEventListener("click", (e) => { if (!e.target.closest("button.help")) onOpen(); });
+      c.addEventListener("keydown", (e) => { if ((e.key === "Enter" || e.key === " ") && !e.target.closest("button.help")) { e.preventDefault(); onOpen(); } });
+      return c;
+    };
+    row.appendChild(card("rc-rep", () => openRep(state.rep), [
+      add(h("div", { class: "rc-head" }), tn("span", { class: "rep-chip", style: `--c:${repColor(state.rep)}` }, state.rep), tn("b", {}, repName(state.rep)), helpBtn("rep_selector")),
+      tn("p", {}, repBody(state.rep)),
+      tn("div", { class: "rc-meta" }, T("rep_card_meta", `${it.dims_in[0]} × ${it.dims_in[1]}`, intL(it.dims_out), statusTxt(it))),
+      tn("div", { class: "rc-go" }, `${T("rep_card_click")} →`)], { "data-rep-id": state.rep }));
+    row.appendChild(card("rc-cmp", openCmp, [
+      add(h("div", { class: "rc-head" }), tn("b", {}, T("cmp_card_title")), helpBtn("cmp")),
+      tn("p", {}, T("cmp_card_body", REP.order.length)),
+      add(h("div", { class: "rc-chips" }), REP.order.map((id) => tn("span", { class: "rep-chip", style: `--c:${repColor(id)}` }, id))),
+      tn("div", { class: "rc-go" }, `${T("open")} →`)], { "data-open-cmp": "1" }));
+    return row;
+  }
+  function repBanner() {
+    return add(h("div", { class: "rep-banner", role: "note", translate: "no" }), tn("span", { class: "rep-chip", style: `--c:${repColor(state.rep)}` }, state.rep),
+      tn("span", {}, T("banner_rep", state.rep)), btn(esc(T("banner_go", state.rep)), () => openRep(state.rep), "btn btn-small btn-accent", { "data-open-rep": state.rep }));
+  }
+  function rvSection(title, helpKey, kids) {
+    return add(h("section", { class: "rv-sec" }), add(h("div", { class: "sec-head" }), tn("h3", {}, title), helpBtn(helpKey)), kids);
+  }
+  const kvTable = (rows) => add(h("table", { class: "kv-table" }), add(h("tbody"), rows.map(([k, v]) => add(h("tr"), tn("th", {}, k), add(h("td"), v instanceof Node ? v : tn("span", {}, String(v)))))));
+  const codeTxt = (v) => tn("code", {}, typeof v === "string" ? v : JSON.stringify(v));
+  function heatScale(S, values) {
+    // the colour encodes, per matrix, either the signed value (z and tangent matrices) or each column normalised across channels
+    const all = S.values.flat(2).filter(Number.isFinite);
+    if (S.kind !== "features") { const m = Math.max(1e-12, ...all.map(Math.abs)); return () => (v) => v / m; }
+    const tf = S.unit.startsWith("|") ? (v) => Math.log10(Math.max(v, 1e-30)) : (v) => v;
+    return (j) => {
+      const col = values.map((r) => tf(r[j]));
+      const mu = col.reduce((a, b) => a + b, 0) / col.length, sd = Math.sqrt(col.reduce((a, b) => a + (b - mu) ** 2, 0) / col.length) || 1;
+      return (v) => (tf(v) - mu) / (2.5 * sd);
+    };
+  }
+  function heatmap(S, k, W) {
+    const M = S.values[k], rows = S.rows, cols = S.cols, nr = rows.length, nc = cols.length;
+    const left = 46, top = 8, cw = Math.max(3, Math.min(26, (W - left - 8) / nc)), ch = Math.max(8, Math.min(14, cw * 1.2));
+    const bottom = nc <= 12 ? 70 : 34, Wd = left + cw * nc + 8, H = top + ch * nr + bottom;
+    const svg = s("svg", { width: Wd, height: H, viewBox: `0 0 ${Wd} ${H}`, class: "rv-heat", role: "img", "aria-label": `${S.trials[k]}` });
+    const color = diverging(), scaleOf = heatScale(S, M);
+    for (let j = 0; j < nc; j++) {
+      const f = scaleOf(j);
+      for (let i = 0; i < nr; i++) {
+        const v = M[i][j], [r, g, b] = color(f(v));
+        const cell = s("rect", { x: left + j * cw, y: top + i * ch, width: Math.max(1, cw - 0.4), height: ch - 0.4, fill: `rgb(${r},${g},${b})`, class: "cell" });
+        cell.addEventListener("pointermove", (ev) => showTip(ev, `${rows[i]} · ${cols[j]}`, [[S.unit, String(v)]]));
+        cell.addEventListener("pointerleave", hideTip);
+        svg.appendChild(cell);
+      }
+    }
+    rows.forEach((r, i) => { if (nr <= 30 && (i % (ch < 10 ? 2 : 1) === 0)) svg.appendChild(s("text", { x: left - 4, y: top + i * ch + ch * 0.8, class: "hm-lab", "text-anchor": "end" }, r)); });
+    const every = Math.max(1, Math.ceil(nc / Math.max(1, Math.floor((cw * nc) / 46))));
+    cols.forEach((c, j) => {
+      if (j % every) return;
+      const x = left + j * cw + cw / 2, y = top + nr * ch + 10;
+      svg.appendChild(s("text", nc <= 12 ? { x, y, class: "hm-lab", transform: `rotate(40 ${x} ${y})` } : { x, y: y + 2, class: "hm-lab", "text-anchor": "middle" }, String(c)));
+    });
+    return svg;
+  }
+  function sampleBlock(it) {
+    const S = it.sample, box = h("div", { class: "rv-sample", translate: "no" });
+    if (!S) return box;
+    const ui = keepUi({ k: 0 });
+    const chips = h("div", { class: "chips", role: "radiogroup" });
+    const host = h("div", { class: "rv-heat-host" });
+    const info = h("div", { class: "rv-trial" });
+    const paint = () => {
+      $$(".chip", chips).forEach((c, i) => c.setAttribute("aria-checked", String(i === ui.k)));
+      info.textContent = `${T("trial")} ${S.trials[ui.k]} · ${T("session")} ${S.sessions[ui.k]} · ${T("class")} ${S.labels[ui.k]}`;
+      host.dataset.trial = S.trials[ui.k];
+      host.innerHTML = "";
+      host.appendChild(heatmap(S, ui.k, Math.max(280, host.clientWidth || 640)));
+    };
+    S.trials.forEach((t, i) => chips.appendChild(h("button", { type: "button", class: "chip", role: "radio", "data-trial": t, "aria-checked": "false", on: { click: () => { ui.k = i; paint(); } } }, esc(t))));
+    add(box, add(h("div", { class: "rv-sample-head" }), tn("span", { class: "muted" }, `${T("trial")}:`), chips), info, host);
+    mounted.push({ host, draw: () => { paint(); return host.firstChild || document.createTextNode(""); } });
+    requestAnimationFrame(paint);
+    const note = S.kind === "timeseries" ? T("sample_note_ts") : S.kind === "matrix" ? T("sample_note_mat", intL(S.vector_len)) : T("sample_note_feat", intL(S.vector_len));
+    add(box, tn("p", { class: "chart-caption" }, note), tn("p", { class: "chart-caption muted" }, T("sample_source")));
+    add(box, add(h("div", { class: "hm-legend" }), tn("span", {}, T(S.kind === "features" ? "heat_feat" : "heat_signed")), h("span", { class: "hm-bar" })));
+    return box;
+  }
+  function curveChart(ids, focus, W) {
+    // accuracy on accepted trials against coverage; one line per representation (mean over runs, ± SD bars when n ≥ 2)
+    const pad = { l: 46, r: 12, t: 10, b: 38 }, H = 260, Wd = Math.max(280, W);
+    const pts = ids.map((id) => REP.items[id].metrics.curve.filter((c) => c.coverage.n && c.accuracy.n).map((c) => ({ x: c.coverage.mean, y: c.accuracy.mean, sd: c.accuracy.sd, n: c.accuracy.n })));
+    const ys = pts.flat().flatMap((p) => [p.y - (p.sd || 0), p.y + (p.sd || 0)]).concat([0.5]);
+    const y0 = Math.max(0, Math.floor((Math.min(...ys) - 0.02) * 20) / 20), y1 = Math.min(1, Math.ceil((Math.max(...ys) + 0.02) * 20) / 20);
+    const X = scale(0, 100, pad.l, Wd - pad.r), Y = scale(y0, y1, H - pad.b, pad.t);
+    const svg = s("svg", { width: Wd, height: H, viewBox: `0 0 ${Wd} ${H}`, class: "svg-chart cmp-curve", role: "img", "aria-label": T("curve_title") });
+    ticks(y0, y1, 5).forEach((v) => { svg.appendChild(s("line", { x1: pad.l, x2: Wd - pad.r, y1: Y(v), y2: Y(v), class: "grid" })); svg.appendChild(s("text", { x: pad.l - 6, y: Y(v) + 4, class: "tick", "text-anchor": "end" }, `${Math.round(v * 100)}`)); });
+    [0, 25, 50, 75, 100].forEach((v) => svg.appendChild(s("text", { x: X(v), y: H - pad.b + 16, class: "tick", "text-anchor": "middle" }, `${v}`)));
+    svg.appendChild(s("line", { x1: pad.l, x2: Wd - pad.r, y1: Y(0.5), y2: Y(0.5), class: "chance" }));
+    svg.appendChild(s("text", { x: Wd - pad.r, y: Y(0.5) - 4, class: "tick", "text-anchor": "end" }, T("chance")));
+    svg.appendChild(s("text", { x: (pad.l + Wd - pad.r) / 2, y: H - 4, class: "axis-title", "text-anchor": "middle" }, T("curve_x")));
+    svg.appendChild(s("text", { x: 12, y: (pad.t + H - pad.b) / 2, class: "axis-title", "text-anchor": "middle", transform: `rotate(-90 12 ${(pad.t + H - pad.b) / 2})` }, `${T("curve_y")} (%)`));
+    ids.forEach((id, k) => {
+      const P = pts[k].slice().sort((a, b) => a.x - b.x), dim = focus && focus !== id;
+      const g = s("g", { class: "cgroup" + (dim ? " dim" : ""), "data-rep": id, style: `--c:${repColor(id)}` });
+      g.appendChild(s("path", { d: P.map((p, i) => `${i ? "L" : "M"}${X(p.x)},${Y(p.y)}`).join(" "), class: "cline" }));
+      P.forEach((p) => {
+        if (p.n >= 2 && p.sd != null) g.appendChild(s("line", { x1: X(p.x), x2: X(p.x), y1: Y(p.y - p.sd), y2: Y(p.y + p.sd), class: "cerr" }));
+        const dot = s("circle", { cx: X(p.x), cy: Y(p.y), r: dim ? 2.5 : 3.5, class: "cdot" });
+        dot.addEventListener("pointermove", (ev) => showTip(ev, `${id} · ${repName(id)}`, [[T("curve_x"), `${numL(p.x, 1)} %`], [T("curve_y"), p.n >= 2 ? `${pct(p.y)} ± ${pct(p.sd)}` : pct(p.y)], ["n", String(p.n)]], ));
+        dot.addEventListener("pointerleave", hideTip);
+        g.appendChild(dot);
+      });
+      svg.appendChild(g);
+    });
+    return svg;
+  }
+  function barsChart(ids, W) {
+    const pad = { l: 46, r: 10, t: 10, b: 28 }, H = 220, Wd = Math.max(280, W);
+    const st = ids.map((id) => REP.items[id].metrics.accept_all);
+    const ys = st.flatMap((m) => m.values.concat([m.mean + (m.sd || 0), m.mean - (m.sd || 0)])).concat([0.5]);
+    const y0 = Math.max(0, Math.floor((Math.min(...ys) - 0.02) * 20) / 20), y1 = Math.min(1, Math.ceil((Math.max(...ys) + 0.02) * 20) / 20);
+    const Y = scale(y0, y1, H - pad.b, pad.t), bw = (Wd - pad.l - pad.r) / ids.length;
+    const svg = s("svg", { width: Wd, height: H, viewBox: `0 0 ${Wd} ${H}`, class: "svg-chart cmp-bars", role: "img", "aria-label": T("bars_title") });
+    ticks(y0, y1, 4).forEach((v) => { svg.appendChild(s("line", { x1: pad.l, x2: Wd - pad.r, y1: Y(v), y2: Y(v), class: "grid" })); svg.appendChild(s("text", { x: pad.l - 6, y: Y(v) + 4, class: "tick", "text-anchor": "end" }, `${Math.round(v * 100)}`)); });
+    ids.forEach((id, k) => {
+      const m = st[k], x = pad.l + k * bw + bw * 0.2, w = bw * 0.6;
+      const g = s("g", { "data-rep": id, style: `--c:${repColor(id)}`, class: "bgroup" });
+      g.appendChild(s("rect", { x, y: Y(m.mean), width: w, height: Math.max(0, Y(y0) - Y(m.mean)), class: "bar", rx: 3 }));
+      if (m.n >= 2 && m.sd != null) g.appendChild(s("line", { x1: x + w / 2, x2: x + w / 2, y1: Y(m.mean - m.sd), y2: Y(m.mean + m.sd), class: "berr" }));
+      m.values.forEach((v, i) => g.appendChild(s("circle", { cx: x + w / 2 + (i - (m.values.length - 1) / 2) * 6, cy: Y(v), r: 2.6, class: "bdot" })));
+      g.appendChild(s("text", { x: x + w / 2, y: H - pad.b + 16, class: "tick", "text-anchor": "middle" }, id));
+      g.addEventListener("pointermove", (ev) => showTip(ev, `${id} · ${repName(id)}`, [[T("m_accept_all"), statTxt(m)], [T("m_n"), String(m.n)]]));
+      g.addEventListener("pointerleave", hideTip);
+      svg.appendChild(g);
+    });
+    svg.appendChild(s("line", { x1: pad.l, x2: Wd - pad.r, y1: Y(0.5), y2: Y(0.5), class: "chance" }));
+    return svg;
+  }
+  function costBars(ids) {
+    const box = h("div", { class: "cost", translate: "no" });
+    const dmax = Math.log10(Math.max(...ids.map((id) => REP.items[id].dims_out || 1)) * 1.2), mmax = Math.max(...ids.map((id) => REP.items[id].metrics.minutes.mean || 0)) || 1;
+    ids.forEach((id) => {
+      const it = REP.items[id], m = it.metrics.minutes;
+      box.appendChild(add(h("div", { class: "cost-row", "data-rep": id, style: `--c:${repColor(id)}` }), tn("span", { class: "rep-chip", style: `--c:${repColor(id)}` }, id),
+        add(h("div", { class: "cost-bars" }),
+          add(h("div", { class: "cb" }), h("span", { class: "cb-bar", style: `width:${Math.max(2, (100 * Math.log10(Math.max(1, it.dims_out))) / dmax)}%` }), tn("span", { class: "cb-v" }, `${intL(it.dims_out)} ${T("features")}`)),
+          add(h("div", { class: "cb" }), h("span", { class: "cb-bar alt", style: `width:${Math.max(2, (100 * (m.mean || 0)) / mmax)}%` }), tn("span", { class: "cb-v" }, `${statTxt(m, (v) => numL(v, 1))} min`)))));
+    });
+    return box;
+  }
+  function chartFigure(title, helpKey, draw, extra) {
+    const fig = h("figure", { class: "chart", translate: "no" });
+    fig.appendChild(add(h("figcaption", { class: "chart-title" }), tn("span", {}, title), helpBtn(helpKey)));
+    const host = h("div", { class: "chart-host" });
+    fig.appendChild(host);
+    if (extra) add(fig, extra);
+    mount(host, draw);
+    return fig;
+  }
+  const repLegend = (ids) => add(h("div", { class: "legend-row" }), ids.map((id) => add(h("span", { class: "lg" }), h("span", { class: "lg-key line", style: `--c:${repColor(id)}` }), tn("span", {}, `${id} · ${repName(id)}`))));
+  function runsTable(it) {
+    const head = [T("h_run"), T("h_record"), T("h_block"), T("h_seed"), T("h_config"), T("m_minutes"), T("m_accept_all")];
+    return add(h("div", { class: "table-wrap rv-runs" }), add(h("table"),
+      add(h("thead"), add(h("tr"), head.map((x) => tn("th", {}, x)))),
+      add(h("tbody"), it.runs.map((r) => add(h("tr"), tn("td", {}, r.run_id), tn("td", {}, r.record || "—"), tn("td", {}, String(r.block)), tn("td", {}, String(r.seed)), tn("td", {}, r.config), tn("td", {}, numL(r.minutes, 1)), tn("td", {}, pct(r.accept_all)))))));
+  }
+  function repChecks(it) {
+    const ok = it.checks.filter((c) => c.ok).length;
+    const ul = h("ul", { class: "checklist rv-checks" });
+    it.checks.forEach((c) => ul.appendChild(add(h("li", { class: c.ok ? "ok" : "bad" }), tn("span", { class: "ck" }, c.ok ? "✓" : "✗"),
+      add(h("div"), tn("div", { class: "ck-text" }, T(c.key, ...c.args)), add(h("div", { class: "ck-vals" }), tn("span", {}, T("expected")), document.createTextNode(" "), tn("code", {}, c.expected), document.createTextNode(" "), tn("span", {}, T("observed")), document.createTextNode(" "), tn("code", {}, c.observed))))));
+    return withHelp(add(h("div", { class: "checks" }), add(h("div", { class: "checks-head" }), tn("span", { class: `badge ${ok === it.checks.length ? "ok" : "bad"}` }, `${ok === it.checks.length ? "✓" : "✗"} ${ok}/${it.checks.length}`), document.createTextNode(" "), tn("span", {}, T("checks_head", ok, it.checks.length))), ul), "checks");
+  }
+  function codeTable(it) {
+    return withHelp(add(h("div", { class: "table-wrap rv-code" }), add(h("table"),
+      add(h("thead"), add(h("tr"), [T("h_module"), T("h_sha"), T("h_status")].map((x) => tn("th", {}, x)))),
+      add(h("tbody"), it.code.map((r) => add(h("tr", { "data-status": r.status }), tn("td", {}, r.module), add(h("td"), tn("code", {}, r.sha256.slice(0, 16) + "…")),
+        add(h("td"), tn("span", { class: `tag ${r.status === "verified" ? "ok" : "exp"}` }, r.status === "verified" ? `✓ ${T("verified")}` : T("experimental")))))))), "rep_code");
+  }
+  function renderRepView() {
+    const sec = $("#rep-view");
+    sec.hidden = !REP || !(state.view === "rep" || state.view === "cmp");
+    if (sec.hidden) { sec.innerHTML = ""; return; }
+    sec.innerHTML = "";
+    sec.dataset.view = state.view;
+    if (state.view === "cmp") { renderCmp(sec); return; }
+    const id = state.rep, it = REP.items[id];
+    sec.dataset.rep = id;
+    const nav = add(h("div", { class: "rep-nav", role: "tablist" }), REP.order.map((r) => h("button", { type: "button", class: "rep-tab" + (r === id ? " current" : ""), role: "tab", "aria-selected": String(r === id), "data-rep": r, style: `--c:${repColor(r)}`, translate: "no", on: { click: () => openRep(r) } }, esc(r))),
+      btn(esc(T("cmp_card_title")), openCmp, "btn btn-small btn-accent", { "data-open-cmp": "1" }));
+    sec.appendChild(nav);
+    sec.appendChild(add(h("div", { class: "sec-head" }), tn("span", { class: "rep-chip big", style: `--c:${repColor(id)}` }, id), tn("h2", {}, `${repName(id)}`), helpBtn("rep_selector")));
+    sec.appendChild(add(h("p", { class: "summary" }), tn("span", {}, repBody(id)), document.createTextNode(" "), tn("span", { class: `tag ${it.status === "approved" ? "ok" : "warn"}` }, `${T("m_status")}: ${statusTxt(it)}`),
+      it.experimental ? tn("span", { class: "tag exp" }, T("experimental")) : null));
+    sec.appendChild(prelimNote());
+    // 1. common input
+    sec.appendChild(rvSection(T("sec_input"), "rep_input", [tn("p", {}, T("input_body", it.dims_in[0], it.dims_in[1], intL(it.fitted_on.n), intL(it.n_test))),
+      btn(esc(T("input_link")), () => openBlock("pre"), "btn btn-small", { "data-goto-block": "pre" })]));
+    // 2. the steps, with their exact parameters
+    const ol = h("ol", { class: "rv-steps" });
+    it.steps.forEach((st) => ol.appendChild(add(h("li"), tn("code", { class: "rv-step" }, st.step),
+      st.params && Object.keys(st.params).length ? kvTable(Object.entries(st.params).map(([k, v]) => [k, codeTxt(v)])) : null)));
+    const learned = it.steps.some((x) => x.step === "TangentSpaceCovariance") ? `${T("learned_ref")}; ${T("learned_scale")}` : it.standardise !== "none" ? T("learned_scale") : T("learned_none");
+    sec.appendChild(rvSection(T("sec_steps"), "rep_steps", [ol,
+      tn("p", {}, it.standardise !== "none" ? T("steps_after", it.standardise) : T("steps_none")),
+      add(h("p"), tn("b", {}, `${T("learned")}: `), tn("span", {}, learned))]));
+    // 3. tensor shapes
+    const S = it.sample;
+    const mid = !S ? "—" : S.kind === "timeseries" ? `${S.rows.length} ${T("channels")} × ${it.dims_in[1]} ${T("samples")}` :
+      S.kind === "matrix" ? `${S.rows.length} × ${S.cols.length} (${T("channels")})` : `${S.rows.length} ${T("channels")} × ${S.cols.length} ${S.cols.some((c) => String(c).includes("@")) ? T("band_windows") : T("bands")}`;
+    const shape = (lab, val, cls = "") => add(h("div", { class: `shape ${cls}` }), tn("span", { class: "sh-lab" }, lab), tn("b", {}, val));
+    sec.appendChild(rvSection(T("sec_shapes"), "rep_shapes", [add(h("div", { class: "shape-chain" }),
+      shape(T("shape_in"), `${it.dims_in[0]} ${T("channels")} × ${it.dims_in[1]} ${T("samples")}`), tn("span", { class: "sh-arrow", "aria-hidden": "true" }, "→"),
+      shape(T("shape_mid"), mid), tn("span", { class: "sh-arrow", "aria-hidden": "true" }, "→"),
+      shape(T("shape_out"), `${intL(it.dims_out)} ${T("features")}`, "out"), tn("span", { class: "sh-arrow", "aria-hidden": "true" }, "→"),
+      shape(T("shape_matrix"), `${intL(it.fitted_on.n)} × ${intL(it.dims_out)} / ${intL(it.n_test)} × ${intL(it.dims_out)}`))]));
+    // 4. models and hyperparameters
+    const P = it.predictor.representation || {}, Q = it.predictor.summaries || {}, K = it.classifier;
+    const predCard = add(h("div", { class: "card mcard" }), tn("h4", {}, `${T("predictor")} · Ridge`), tn("p", { class: "muted" }, T("predictor_body")), kvTable([
+      [T("k_estimator"), codeTxt(P.estimator || "—")], [T("k_input"), T("in_rep", intL(P.n_features))],
+      [T("k_fit"), `${intL(P.n_fit)} / ${intL(P.n_dev)} ${T("trials")}`],
+      [T("k_spearman"), `${numL(P.fit_spearman, 3)} · ${numL(P.dev_spearman, 3)}`],
+      [T("k_params"), codeTxt(`alpha = ${(P.params || {}).alpha}`)], [T("k_target"), codeTxt(P.target || "—")],
+      [T("in_summaries"), `${T("k_spearman")}: ${numL(Q.fit_spearman, 3)} · ${numL(Q.dev_spearman, 3)}`]]));
+    const src = K.source === "archived" ? T("source_archived") : T("source_fitted", K.n_iter, K.max_iter, K.converged ? T("converged") : T("not_converged"));
+    const clfCard = add(h("div", { class: "card mcard" }), tn("h4", {}, `${T("classifier")} · MLP`), tn("p", { class: "muted" }, T("classifier_body")), kvTable([
+      [T("k_estimator"), codeTxt(K.estimator || "sklearn.neural_network:MLPClassifier")], [T("k_params"), codeTxt(K.hidden_layer_sizes ? `hidden_layer_sizes = ${JSON.stringify(K.hidden_layer_sizes)}` : "RUN-0004 · mlp")],
+      [T("k_input"), T("in_rep", intL(K.input_dims || it.dims_out))], [T("k_source"), src]]));
+    sec.appendChild(rvSection(T("sec_models"), "rep_models", [add(h("div", { class: "mgrid" }), predCard, clfCard)]));
+    // 5. real values of the sample test trials
+    sec.appendChild(rvSection(T("sec_sample", S ? S.trials.length : 0), "rep_sample", [sampleBlock(it)]));
+    // 6. metrics
+    const M = it.metrics;
+    const tile = (lab, val, helpKey) => withHelp(add(h("div", { class: "stat" }), tn("b", {}, val), tn("span", {}, lab)), helpKey);
+    sec.appendChild(rvSection(T("sec_metrics"), "rep_metrics", [
+      add(h("div", { class: "stats" }), tile(T("m_accept_all"), statTxt(M.accept_all), "m_accept_all"), tile(T("m_half"), statTxt(M.half_coverage), "m_half"),
+        tile(T("m_dev"), statTxt(M.dev_spearman, (v) => numL(v, 3)), "m_dev"), tile(T("m_dims"), intL(it.dims_out), "m_dims"),
+        tile(T("m_minutes"), statTxt(M.minutes, (v) => numL(v, 1)), "m_minutes"), tile(T("m_n"), String(M.accept_all.n), "cmp_table")),
+      tn("p", { class: "legend small" }, T("mean_sd_note")),
+      chartFigure(T("curve_title"), "cmp_curve", (w) => curveChart(REP.order, id, w), [repLegend(REP.order)])]));
+    sec.appendChild(auditDrawer([codeTable(it), repChecks(it), tn("h3", {}, T("runs_title")), runsTable(it),
+      tn("p", { class: "legend small" }, T("planned", (REP.planned.blocks || []).length, (REP.planned.seeds || []).length, (REP.authorised_blocks || []).join(", "), REP.n_runs))]));
+    const rd = refsDrawer(XREFS[`rep:${id}`]);
+    if (rd) sec.appendChild(rd);
+  }
+  function renderCmp(sec) {
+    const ids = REP.order;
+    sec.appendChild(add(h("div", { class: "sec-head" }), tn("h2", {}, T("cmp_title")), helpBtn("cmp")));
+    sec.appendChild(tn("p", { class: "summary" }, T("cmp_lead")));
+    sec.appendChild(prelimNote());
+    const head = [T("h_rep"), T("m_status"), T("m_n"), T("m_dims"), T("m_accept_all"), T("m_half"), T("m_dev"), T("m_minutes")];
+    const rows = ids.map((id) => {
+      const it = REP.items[id], M = it.metrics;
+      const tr = add(h("tr", { "data-rep": id, tabindex: "0", class: "cmp-row" }),
+        add(h("td"), tn("span", { class: "rep-chip", style: `--c:${repColor(id)}` }, id), tn("span", { class: "cmp-name" }, ` ${repName(id)}`)),
+        tn("td", {}, statusTxt(it)), tn("td", {}, String(M.accept_all.n)), tn("td", {}, intL(it.dims_out)), tn("td", {}, statTxt(M.accept_all)),
+        tn("td", {}, statTxt(M.half_coverage)), tn("td", {}, statTxt(M.dev_spearman, (v) => numL(v, 3))), tn("td", {}, statTxt(M.minutes, (v) => numL(v, 1))));
+      tr.addEventListener("click", () => openRep(id));
+      tr.addEventListener("keydown", (e) => { if (e.key === "Enter") openRep(id); });
+      return tr;
+    });
+    sec.appendChild(add(h("section", { class: "rv-sec" }), add(h("div", { class: "sec-head" }), tn("h3", {}, T("cmp_table")), helpBtn("cmp_table")),
+      add(h("div", { class: "table-wrap cmp-table" }), add(h("table"), add(h("thead"), add(h("tr"), head.map((x) => tn("th", {}, x)))), add(h("tbody"), rows))),
+      tn("p", { class: "legend small" }, T("mean_sd_note"))));
+    sec.appendChild(add(h("div", { class: "cmp-charts" }),
+      chartFigure(T("curve_title"), "cmp_curve", (w) => curveChart(ids, null, w), [repLegend(ids)]),
+      chartFigure(T("bars_title"), "m_accept_all", (w) => barsChart(ids, w)),
+      add(h("figure", { class: "chart", translate: "no" }), add(h("figcaption", { class: "chart-title" }), tn("span", {}, T("cost_title")), helpBtn("cmp_cost")), costBars(ids))));
+    const rd = refsDrawer(XREFS.cmp);
+    if (rd) sec.appendChild(rd);
+  }
+  function renderRepSelect() {
+    const wrap = $("#rep-wrap");
+    if (!REP) { wrap.hidden = true; return; }
+    wrap.hidden = false;
+    $("#rep-label").textContent = T("rep_label");
+    const sel = $("#rep-select");
+    sel.innerHTML = "";
+    REP.order.forEach((id) => sel.appendChild(h("option", { value: id }, esc(`${id} · ${repName(id)}`))));
+    sel.value = state.rep;
+    const hb = $("#rep-wrap button.help");
+    if (hb) hb.remove();
+    withHelp(wrap, "rep_selector");
+  }
+  function renderHeader() {
+    $("#subtitle").textContent = T("subtitle", META.run_id, META.anonymous ? T("build_anon") : T("build_local"));
   }
 
   // ------------------------------------------------------------------ debug (local build only)
@@ -2104,19 +2530,26 @@
   function render() {
     mounted.length = 0;
     hideTip();
-    $("#map").hidden = state.debug;
+    hideHelp();
+    $("#map").hidden = state.debug || !!state.view;
+    renderHeader();
+    renderRepSelect();
+    renderHome();
     renderMap();
     renderIntegrity();
+    renderRepView();
     renderCrumbs();
     renderRouteBar();
     renderDetail();
     renderDebug();
     writeHash();
   }
-  function overview() { state.block = null; state.step = null; state.debug = false; render(); window.scrollTo(0, 0); }
-  function openBlock(id) { state.block = id; state.step = null; state.debug = false; render(); }
+  function overview() { state.block = null; state.step = null; state.debug = false; state.view = null; render(); window.scrollTo(0, 0); }
+  function openBlock(id) { state.block = id; state.step = null; state.debug = false; state.view = null; render(); }
+  function openRep(id) { state.rep = id; state.view = "rep"; state.block = null; state.step = null; state.debug = false; state.route = null; render(); window.scrollTo(0, 0); }
+  function openCmp() { state.view = "cmp"; state.block = null; state.step = null; state.debug = false; state.route = null; render(); window.scrollTo(0, 0); }
   function selectStep(id, opts = {}) {
-    state.step = id; state.block = D.steps[id].block; state.debug = false;
+    state.step = id; state.block = D.steps[id].block; state.debug = false; state.view = null;
     if (state.route && opts.from !== "route") {
       const r = D.routes.find((x) => x.id === state.route);
       const k = r.steps.indexOf(id);
@@ -2138,6 +2571,8 @@
   function writeHash() {
     const p = new URLSearchParams();
     if (state.debug) p.set("v", "debug");
+    else if (state.view) p.set("v", state.view);
+    if (REP && state.rep) p.set("rep", state.rep);
     if (state.block) p.set("b", state.block);
     if (state.step) p.set("s", state.step);
     if (state.route) { p.set("r", state.route); p.set("i", String(state.ri + 1)); }
@@ -2149,6 +2584,8 @@
   function readHash() {
     const p = new URLSearchParams(location.hash.replace(/^#/, ""));
     state.debug = p.get("v") === "debug" && !!D.debug;
+    state.view = REP && ["rep", "cmp"].includes(p.get("v")) ? p.get("v") : null;
+    state.rep = REP && REP.items[p.get("rep")] ? p.get("rep") : (state.rep || (REP ? REP.order[0] : null));
     state.block = blockOf[p.get("b")] ? p.get("b") : null;
     state.step = D.steps[p.get("s")] ? p.get("s") : null;
     if (state.step) state.block = D.steps[state.step].block;
@@ -2204,8 +2641,7 @@
   // ------------------------------------------------------------------ wiring
   document.title = TITLE_ES;
   $("#title").textContent = META.title;
-  $("#subtitle").innerHTML = `Evidencia de <code>${esc(META.run_id)}</code> · code_sha256 <code title="${esc(META.code_sha256)}">${esc(shortHash(META.code_sha256))}</code>` +
-    (META.anonymous ? " · versión anónima para revisión" : ` · commit <code>${esc(shortHash(META.commit))}</code> · compilación local`);
+  if (REP) $("#rep-select").addEventListener("change", (e) => { state.rep = e.target.value; render(); });
   $("#foot").innerHTML = `Generado por <code>build_viewer_data.py</code> el ${esc(META.built)}: ${META.n_refs} fragmentos de código localizados por ancla dentro de su función, ` +
     `${META.n_checks} comprobaciones recalculadas desde los artefactos del run y un SHA-256 por archivo del pipeline. Las micro-trazas muestran valores reales de ${META.samples && META.samples.train_trials ? META.samples.train_trials.length : 0} ensayos de muestra; el resto son agregados.`;
   if (D.debug) $("#debug-btn").hidden = false;
@@ -2218,11 +2654,12 @@
     $("#routes-btn").setAttribute("aria-expanded", String(!menu.hidden));
   });
   document.addEventListener("click", (e) => { if (!menu.hidden && !menu.contains(e.target)) { menu.hidden = true; $("#routes-btn").setAttribute("aria-expanded", "false"); } });
-  $("#debug-btn").addEventListener("click", () => { state.debug = true; state.block = null; state.step = null; render(); });
+  $("#debug-btn").addEventListener("click", () => { state.debug = true; state.block = null; state.step = null; state.view = null; render(); });
   document.addEventListener("keydown", (e) => {
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); if ($("#search").hidden) openSearch(); else closeSearch(); return; }
     if (e.target.closest("input, textarea")) return;
     if (e.key === "/" && $("#search").hidden) { e.preventDefault(); openSearch(); return; }
+    if (e.key === "Escape" && !pop.hidden) { hideHelp(); return; }
     if (e.key === "Escape") { if (!$("#search").hidden) closeSearch(); else if (!menu.hidden) menu.hidden = true; else if (state.step) openBlock(state.block); else overview(); }
     if (state.route && e.key === "ArrowRight") routeGo(state.ri + 1);
     if (state.route && e.key === "ArrowLeft") routeGo(state.ri - 1);
@@ -2241,7 +2678,7 @@
     window.__selftest = true;
     const problems = [];
     const counts2 = { viewport: document.documentElement.clientWidth, blocks: 0, steps: 0, deps_opened: 0, gotos: 0, charts: 0, checks_rendered: 0, routes: {}, search: 0,
-      visuals: 0, kinds: {}, schema_nodes: 0, schema_variants: 0, heatmaps: 0, waveforms: 0, figures_loaded: 0, windows_opened: 0, chain_stages: 0, hier_folds: 0, hier_days_opened: 0, theme_swaps: 0, tree_nodes: 0, tree_days_opened: 0, arch_models: 0, arch_parts: 0 };
+      visuals: 0, kinds: {}, schema_nodes: 0, schema_variants: 0, heatmaps: 0, waveforms: 0, figures_loaded: 0, windows_opened: 0, chain_stages: 0, hier_folds: 0, hier_days_opened: 0, theme_swaps: 0, tree_nodes: 0, tree_days_opened: 0, arch_models: 0, arch_parts: 0, helps: 0, rep_views: 0, rep_cells: 0, rep_checks: 0, bib_cards: 0, mp_items: 0 };
     const expect = (ok, msg) => { if (!ok) problems.push(msg); };
     const click = (el, what) => { expect(!!el, `missing: ${what}`); if (el) el.dispatchEvent(new MouseEvent("click", { bubbles: true })); };
     const flush = () => mounted.forEach((m) => { if (m.host.isConnected && !m.host.firstChild) { m.host.appendChild(m.draw(Math.max(280, m.host.clientWidth))); } });
@@ -2483,6 +2920,89 @@
     if (D.debug) { click($("#debug-btn"), "debug button"); expect($$("#debug-view tr.bp").length === D.debug.breakpoints.length && $("#map").hidden, "debug view"); }
     else expect($("#debug-btn").hidden, "anonymous: no debug button");
     expect(!document.body.innerHTML.includes("vscode:") || !META.anonymous, "anonymous: no editor links in the page");
+    // ---- home page, contextual help, representations, comparison, bibliography
+    overview(); flush();
+    expect($$("#home .qcard").length === 4 && !!$("#home .click-hint"), "home: four context cards and the clickable hint");
+    for (const key of ["rq", "h"]) {
+      const n = $$(`#home [data-mp="${key}"] .mp-items > li`).length;
+      expect(n === C.mp[key].length && n > 0, `home: ${n} ${key} items, expected ${C.mp[key].length} from the Master Plan`);
+      counts2.mp_items += n;
+    }
+    const tryHelps = (root, where) => {
+      for (const b of $$("button.help", root)) {
+        b.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+        expect(!pop.hidden && pop.dataset.help === b.dataset.help && $$(".hp-row", pop).length === 3 && !!$(".hp-title", pop).textContent, `${where}: help ${b.dataset.help} opens with what / source / reading`);
+        b.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+        expect(pop.hidden, `${where}: help ${b.dataset.help} closes`);
+        counts2.helps += 1;
+      }
+    };
+    expect($$("#home button.help, #map button.help").length >= 4, "overview: help icons");
+    tryHelps(document.body, "overview");
+    for (const sid of ORDER) {
+      const st = D.steps[sid];
+      selectStep(sid); flush();
+      const det = $("#detail");
+      expect(!!$("h2 button.help", det) && !!$(".code-drawer", det) && !$(".code-drawer", det).open, `${sid}: help on the title, code in a closed drawer`);
+      expect(!!$(".audit-drawer", det) === !!(st.audit || st.checks.length || st.evidence.length) && !($(".audit-drawer", det) || {}).open, `${sid}: audit drawer closed by default`);
+      expect(!$$(".checklist", det).some((c) => !c.closest(".audit-drawer")), `${sid}: no check list outside the audit drawer`);
+      const cards = $$(".ref-card", det);
+      expect(cards.length === st.references.length, `${sid}: ${cards.length} bibliography cards, expected ${st.references.length}`);
+      cards.forEach((c, k) => expect(c.textContent.includes(st.references[k].quote) && c.textContent.includes(st.references[k].page), `${sid}: reference ${st.references[k].id} shows its quote and page`));
+      counts2.bib_cards += cards.length;
+    }
+    if (REP) {
+      const sel = $("#rep-select");
+      expect(!$("#rep-wrap").hidden && $$("option", sel).length === REP.order.length, `selector: ${$$("option", sel).length} representations, expected ${REP.order.length}`);
+      for (const id of REP.order) {
+        overview(); flush();
+        sel.value = id; sel.dispatchEvent(new Event("change"));
+        expect(state.rep === id && $(".rc-rep") && $(".rc-rep").dataset.repId === id, `selector: ${id} updates the home card`);
+        openBlock("res"); flush();
+        expect(!!$("#map .rep-banner") === (id !== REP.order[0]) && !!$("#map [data-open-cmp]"), `${id}: banner on the blocks and comparison button in Results`);
+        overview(); flush();
+        click($(".rc-rep"), `${id}: home card`); flush();
+        const v = $("#rep-view"), it = REP.items[id];
+        expect(!v.hidden && v.dataset.rep === id && $("#map").hidden && writeHash.last.includes("v=rep") && writeHash.last.includes(`rep=${id}`), `${id}: representation view and hash`);
+        expect($$(".rv-sec", v).length === 6 && !!$(".prelim", v), `${id}: six sections and the preliminary label`);
+        expect($$(".rv-steps > li", v).length === it.steps.length, `${id}: ${it.steps.length} steps`);
+        const S = it.sample;
+        if (S) {
+          S.trials.forEach((t) => {
+            $(`.rv-sample .chip[data-trial="${t}"]`, v).dispatchEvent(new MouseEvent("click", { bubbles: true }));
+            const n = $$(".rv-heat rect.cell", v).length;
+            expect(n === S.rows.length * S.cols.length && $(".rv-heat-host", v).dataset.trial === t, `${id}: trial ${t}: ${n} cells, expected ${S.rows.length * S.cols.length}`);
+            counts2.rep_cells += n;
+          });
+        }
+        expect($$(".rv-checks li", v).length === it.checks.length && !$(".rv-checks li.bad", v), `${id}: ${it.checks.length} reproduction checks rendered, none failed`);
+        counts2.rep_checks += it.checks.length;
+        expect($$(".rv-runs tbody tr", v).length === it.runs.length && $$(".rv-code tbody tr", v).length === it.code.length, `${id}: runs and code modules`);
+        expect(!!$('.rv-code tr[data-status="experimental"]', v) === it.code.some((c) => c.status === "experimental"), `${id}: experimental modules labelled`);
+        expect($$("svg.cmp-curve .cgroup", v).length === REP.order.length && !!$(`svg.cmp-curve .cgroup[data-rep="${id}"]:not(.dim)`, v), `${id}: accuracy-coverage curve with this representation in focus`);
+        expect($$(".ref-card", v).length === (XREFS[`rep:${id}`] || []).length, `${id}: bibliography cards`);
+        counts2.bib_cards += $$(".ref-card", v).length;
+        tryHelps(v, id);
+        overflow(`rep ${id}`);
+        counts2.rep_views += 1;
+      }
+      click($("#rep-view [data-open-cmp]"), "comparison button"); flush();
+      const v = $("#rep-view");
+      expect(v.dataset.view === "cmp" && writeHash.last.includes("v=cmp"), "comparison: view and hash");
+      expect($$(".cmp-table tbody tr", v).length === REP.order.length && !!$(".prelim", v), "comparison: one row per representation and the preliminary label");
+      expect($$("svg.cmp-curve .cgroup", v).length === REP.order.length && $$("svg.cmp-bars .bgroup", v).length === REP.order.length && $$(".cost-row", v).length === REP.order.length, "comparison: curve, bars and cost per representation");
+      REP.order.forEach((id) => {
+        const m = REP.items[id].metrics.accept_all, cell = $(`.cmp-table tr[data-rep="${id}"]`, v).children[4].textContent;
+        expect((m.n >= 2) === cell.includes("±"), `comparison: ${id} shows mean ± SD only with n >= 2 (n = ${m.n}, «${cell}»)`);
+      });
+      expect($$(".ref-card", v).length === (XREFS.cmp || []).length, "comparison: bibliography");
+      counts2.bib_cards += $$(".ref-card", v).length;
+      tryHelps(v, "comparison");
+      overflow("comparison");
+      $(`.cmp-table tr[data-rep="${REP.order[1]}"]`, v).dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      expect($("#rep-view").dataset.rep === REP.order[1], "comparison: a row opens its representation");
+      state.rep = REP.order[0];
+    }
     overview();
     // ---- languages: the state survives a switch; every view in en / ja / zh / es with nothing left in Spanish and nothing sticking out
     function traverse(L, check) { // every view and interactive state a reader can reach, in the current language
@@ -2513,6 +3033,11 @@
         hoverAll(det, () => { i18nFlush(); tips += 1; left += check(tip, `${L}: ${sid} tooltip`); });
         left += check(det, `${L}: ${sid}`) + check($("#map"), `${L}: ${sid} map`) + check($("#crumbs"), `${L}: ${sid} crumbs`);
         overflow(`${L}: ${sid}`);
+      }
+      if (REP) {
+        for (const id of REP.order) { openRep(id); flush(); i18nFlush(); left += check($("#rep-view"), `${L}: rep ${id}`) + check($("#crumbs"), `${L}: rep ${id} crumbs`); overflow(`${L}: rep ${id}`); }
+        openCmp(); flush(); i18nFlush(); left += check($("#rep-view"), `${L}: comparison`); overflow(`${L}: comparison`);
+        overview(); flush();
       }
       for (const r of D.routes) { startRoute(r.id); i18nFlush(); left += check($("#routebar"), `${L}: routebar`); routeGo(1); i18nFlush(); left += check($("#routebar"), `${L}: routebar`); }
       state.route = null;

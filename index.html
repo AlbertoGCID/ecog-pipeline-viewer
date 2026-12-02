@@ -11,10 +11,11 @@
 <header class="top">
   <div class="top-text">
     <h1 id="title">Visor del pipeline</h1>
-    <p class="sub" id="subtitle"></p>
+    <p class="sub" id="subtitle" translate="no"></p>
   </div>
   <div class="top-actions">
     <div id="lang-switch" class="lang-switch" role="group" aria-label="Idioma" translate="no"></div>
+    <label id="rep-wrap" class="rep-switch" translate="no" hidden><span id="rep-label"></span><select id="rep-select"></select></label>
     <button id="search-btn" class="btn" type="button" aria-haspopup="dialog" title="Buscar paso, función o archivo (Ctrl+K)">
       <svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16"><circle cx="7" cy="7" r="5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M11 11l4 4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
       Buscar <kbd>Ctrl K</kbd>
@@ -30,9 +31,11 @@
 <div id="routebar" class="routebar" hidden></div>
 
 <main id="main">
+  <section id="home" class="home" translate="no"></section>
   <section id="map" class="map" aria-label="Diagrama del pipeline"></section>
   <section id="integrity" class="integrity" hidden></section>
   <section id="detail" class="detail" hidden aria-live="polite"></section>
+  <section id="rep-view" class="rep-view" translate="no" hidden></section>
   <section id="debug-view" class="debug" hidden></section>
 </main>
 
@@ -46,6 +49,7 @@
   </div>
 </div>
 <div id="tooltip" class="tooltip" role="tooltip" hidden></div>
+<div id="helppop" class="tooltip helppop" role="tooltip" translate="no" hidden></div>
 <div id="toast" class="toast" role="status"></div>
 <pre id="selftest-result" hidden></pre>
 <script src="data.js"></script>
