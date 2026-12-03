@@ -783,3 +783,40 @@ tr[data-status="experimental"] td:first-child { color: var(--bad); }
 .cb-bar.alt { opacity: .45; }
 .cb-v { color: var(--muted); white-space: nowrap; }
 @media (max-width: 600px) { .shape { min-width: 0; flex: 1 1 100%; } .sh-arrow { transform: rotate(90deg); } .rep-switch select { max-width: 10rem; } }
+/* ============================================================== v4 (CHG-0024): the representation as the pipeline's global state */
+.bat-tag { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; background: var(--surface-2); border-left: 4px solid var(--line); border-radius: 8px; padding: .4rem .7rem; margin: .4rem 0 .6rem; font-size: .84rem; }
+.bat-tag .muted { flex-basis: 100%; }
+.bat-lead { border: 1px solid var(--line); border-left: 4px solid var(--accent); border-radius: 10px; padding: .5rem .8rem; margin: .4rem 0 .7rem; background: var(--surface); }
+.bat-lead.notrun { border-left-color: var(--muted); }
+.bat-lead.replaced { border-left-color: var(--warn); }
+.bat-lead-head { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; }
+.bat-lead-head > button.help { margin-left: auto; }
+.bat-lead p { margin: .35rem 0 0; }
+.tag.off { background: var(--surface-3); color: var(--muted); }
+.bat-panel { margin: .2rem 0 .8rem; }
+details.r4-ref { border: 1px dashed var(--line); border-radius: 10px; margin: 12px 0; background: var(--surface); }
+details.r4-ref > summary { cursor: pointer; display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; padding: .55rem .8rem; list-style: none; color: var(--muted); }
+details.r4-ref > summary::-webkit-details-marker { display: none; }
+details.r4-ref > summary::before { content: "\25B8"; transition: transform .15s; }
+details.r4-ref[open] > summary::before { transform: rotate(90deg); }
+details.r4-ref .dr-title { font-weight: 700; font-size: .88rem; }
+details.r4-ref .dr-hint { font-size: .8rem; }
+details.r4-ref > .r4-inner { padding: 0 .8rem .8rem; }
+.units-grid td, .units-grid th { text-align: center; white-space: nowrap; }
+.units-grid td:first-child, .units-grid th:first-child { text-align: left; }
+.u-cell { display: inline-block; border-radius: 4px; padding: 0 .35rem; font-size: .76rem; }
+.u-cell.test { background: var(--good-soft); color: var(--good); font-family: var(--mono); }
+.u-cell.ref { background: var(--surface-3); color: var(--warn); }
+.u-cell.off { color: var(--muted); }
+.bat-acc .mean-row td { font-weight: 700; border-top: 2px solid var(--line); }
+.node.bat-notrun { opacity: .45; }
+.node.bat-notrun .nbox { stroke-dasharray: 4 3; }
+.node.bat-replaced .nbox { stroke: var(--warn); stroke-dasharray: 6 3; }
+.node.bat-battery .nbox { stroke: var(--good); }
+.node.bat-step .nbox { stroke: var(--c, var(--accent)); stroke-width: 2.2; }
+.node .nrep { font-size: 10.5px; font-family: var(--mono); fill: var(--c, var(--muted)); }
+.node.active .nrep { fill: var(--accent-text); }
+.chip.role-notrun { opacity: .55; text-decoration: line-through; }
+.chip.role-reference { border-style: dashed; }
+.chip.role-test { border-color: var(--good); }
+.sp-role { display: flex; align-items: baseline; gap: .4rem; flex-wrap: wrap; margin: .3rem 0 .5rem; font-size: .84rem; }

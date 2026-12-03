@@ -959,12 +959,12 @@
     const ui = keepUi({ variant: v.variant || (S.variants ? S.variants[0].id : null), sel: v.focus });
     const nodeOf = Object.fromEntries(S.nodes.map((n) => [n.id, n]));
     const variant = () => (S.variants || []).find((x) => x.id === ui.variant) || null;
-    const isOff = (n) => !!(n.branch && variant() && !variant().branches.includes(n.branch));
+    const isOff = (n) => !!((n.branch && variant() && !variant().branches.includes(n.branch)) || (variant() && variant().role === "notrun"));
     let chips = null, note = null;
     if (S.variants) {
       chips = h("div", { class: "chips", role: "radiogroup", "aria-label": S.variant_label || "Variante" });
       chips.appendChild(h("span", { class: "chips-label" }, esc(S.variant_label || "Variante")));
-      S.variants.forEach((x) => chips.appendChild(h("button", { type: "button", class: "chip", role: "radio", "data-variant": x.id, "aria-checked": String(x.id === ui.variant),
+      S.variants.forEach((x) => chips.appendChild(h("button", { type: "button", class: "chip" + (x.role ? ` role-${x.role}` : ""), role: "radio", "data-variant": x.id, "data-role": x.role || null, "aria-checked": String(x.id === ui.variant),
         on: { click: () => { ui.variant = x.id; refresh(true); } } }, esc(x.label))));
       note = h("p", { class: "schema-note" });
       fig.append(chips, note);
@@ -1032,12 +1032,15 @@
       return svg;
     }
     const entry = mount(host, draw);
+    const roleLine = (V) => add(h("div", { class: `sp-role ${V.role}`, translate: "no" }), tn("span", { class: `tag ${V.role === "test" ? "ok" : V.role === "reference" ? "warn" : "off"}` }, T(`bat_role_${V.role}`)), tn("span", {}, ` ${V.tnote || ""}`));
     function renderPanel() {
       const n = nodeOf[ui.sel], ap = archPart();
       panel.innerHTML = "";
       if (ap) {
         panel.appendChild(h("div", { class: "sp-head" }, `<b>${esc(ap.label)}</b> <code>${esc(ap.sub)}</code> <span class="badge ok">arquitectura · ${esc(variant().label)}</span>`));
-        if (ap.desc) panel.appendChild(h("p", { class: "sp-desc" }, md(ap.desc)));
+        if (variant().role) panel.appendChild(roleLine(variant()));
+        if (ap.tdesc) panel.appendChild(tn("p", { class: "sp-desc" }, ap.tdesc));
+        else if (ap.desc) panel.appendChild(h("p", { class: "sp-desc" }, md(ap.desc)));
         if (ap.params.length) panel.appendChild(add(h("div", { class: "sp-params" }), h("div", { class: "sp-params-title" }, `Parámetros efectivos · ${esc(variant().label)}`),
           table(["parámetro", "valor", "origen"], ap.params, esc)));
         panel.appendChild(codeBlock(ap.code));
@@ -1048,6 +1051,11 @@
       const sub = (variant() && variant().subs && variant().subs[n.id]) || n.sub || "";
       panel.appendChild(h("div", { class: "sp-head" }, `<b>${esc(n.label)}</b>${sub ? ` <code>${esc(sub)}</code>` : ""}` +
         (isOff(n) ? ` <span class="badge bad">no aplica a ${esc(variant().label)}</span>` : "") + (n.id === v.focus ? ' <span class="badge ok">este paso</span>' : "")));
+      const V = variant();
+      if (V && V.role) {
+        panel.appendChild(roleLine(V));
+        if (V.role === "notrun") return;
+      }
       if (n.desc) panel.appendChild(h("p", { class: "sp-desc" }, md(n.desc)));
       const params = (variant() && variant().params && variant().params[n.id]) || n.params || [];
       if (params.length && !isOff(n)) {
@@ -1060,12 +1068,16 @@
     }
     function refresh(full) {
       if (chips) $$(".chip", chips).forEach((c) => c.setAttribute("aria-checked", String(c.dataset.variant === ui.variant)));
-      if (note) note.innerHTML = md(variant() ? variant().note : "");
+      if (note) {
+        const V = variant();
+        if (V && V.tnote) { note.setAttribute("translate", "no"); note.textContent = V.tnote; } else { note.removeAttribute("translate"); note.innerHTML = md(V ? V.note : ""); }
+      }
       if (full && String(ui.sel).startsWith("arch:") && !archPart()) ui.sel = v.focus;
       if (full || !svgEl || !svgEl.isConnected) redraw(entry);
       else $$(".snode", svgEl).forEach((g) => { const on = g.dataset.node === ui.sel; g.classList.toggle("sel", on); g.setAttribute("aria-pressed", String(on)); });
       const A = variant() && variant().arch;
       if (A && (full || !archWrap.firstChild)) { archWrap.innerHTML = ""; archWrap.appendChild(archVisual(A, variant().id, ui, pickArch)); }
+      else if (!A) archWrap.replaceChildren();
       $$(".apart", archWrap).forEach((g) => { const on = `arch:${g.dataset.part}` === ui.sel; g.classList.toggle("sel", on); g.setAttribute("aria-pressed", String(on)); });
       renderPanel();
     }
@@ -1860,7 +1872,9 @@
     const lightEdges = (sid, on) => $$(".xedge", svg).forEach((e) => e.classList.toggle("on", on && (e.dataset.from === sid || e.dataset.to === sid)));
     for (const sid of Object.keys(pos)) {
       const st = D.steps[sid], P = pos[sid];
-      const g = s("g", { class: "node" + (sid === state.step ? " active" : "") + (routeSteps.has(sid) ? " onroute" : "") + (st.audit ? " audit" : ""),
+      const bm = batMode(sid);
+      const g = s("g", { class: "node" + (sid === state.step ? " active" : "") + (routeSteps.has(sid) ? " onroute" : "") + (st.audit ? " audit" : "") + (isBattery() ? ` bat-${bm}` : "") + (sid === BAT_STEP ? " bat-step" : ""),
+        style: sid === BAT_STEP && REP ? `--c:${repColor(state.rep)}` : null, "data-bat": REP ? bm : null,
         tabindex: "0", role: "button", "data-step": sid, "aria-label": `${st.title}${st.audit ? " (paso crítico de auditoría)" : ""}`, "aria-current": sid === state.step ? "step" : null });
       g.appendChild(s("rect", { x: P.x, y: P.y, width: P.w, height: P.h, rx: 10, class: "nbox" }));
       const lines = wrap(st.title, Math.floor((P.w - (st.audit ? 34 : 18)) / 7.3), narrow ? 1 : 2);
@@ -1870,6 +1884,7 @@
         g.appendChild(s("path", { d: `M${sx + 7},${sy} L${sx + 14},${sy + 3} L${sx + 14},${sy + 8} C${sx + 14},${sy + 12} ${sx + 11},${sy + 15} ${sx + 7},${sy + 16} C${sx + 3},${sy + 15} ${sx},${sy + 12} ${sx},${sy + 8} L${sx},${sy + 3} Z`, class: "shield" }));
       }
       if (st.checks.length && !narrow) g.appendChild(s("text", { x: P.x + P.w - 8, y: P.y + P.h - 8, class: "nchecks", "text-anchor": "end" }, `✓ ${st.checks.length}`));
+      if (sid === BAT_STEP && REP) { const it = REP.items[state.rep]; g.appendChild(s("text", { x: P.x + 10, y: P.y + P.h - 8, class: "nrep", translate: "no" }, `${state.rep} · (N, ${it.dims_in.join(", ")}) → (N, ${it.dims_out})`)); }
       g.addEventListener("click", () => selectStep(sid));
       g.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); selectStep(sid); } });
       g.addEventListener("pointerenter", () => lightEdges(sid, true));
@@ -1912,7 +1927,8 @@
         bi > 0 ? btn(`◀ ${esc(D.blocks[bi - 1].title)}`, () => openBlock(D.blocks[bi - 1].id)) : null,
         bi < D.blocks.length - 1 ? btn(`${esc(D.blocks[bi + 1].title)} ▶`, () => openBlock(D.blocks[bi + 1].id)) : null,
         btn("Vista general", overview, "btn btn-small btn-accent", { "data-overview": "1" }))));
-    if (REP && state.rep !== REP.order[0] && !state.step) exp.appendChild(repBanner());
+    if (REP && (isBattery() || b.id === "carga")) exp.appendChild(batBanner(b.id));
+    if (REP && isBattery() && (b.id === "eval" || b.id === "res") && !state.step) exp.appendChild(prelimNote());
     if (REP && b.id === "res") exp.appendChild(add(h("div", { class: "res-cmp", translate: "no" }), btn(esc(T("res_cmp")), openCmp, "btn btn-small btn-accent", { "data-open-cmp": "1" })));
     const host = h("div", { class: "lanes-host" });
     exp.appendChild(withHelp(add(h("div", { class: "lanes-wrap" }), host), "lanes"));
@@ -1959,7 +1975,7 @@
     c.innerHTML = "";
     const parts = [["Vista general", state.block || state.debug || state.view ? overview : null]];
     if (state.debug) parts.push(["Depuración", null]);
-    if (state.view) parts.push([state.view === "rep" ? T("rep_view", state.rep) : T("cmp_title"), null]);
+    if (state.view) parts.push([T("cmp_title"), null]);
     if (state.block) {
       parts.push([blockOf[state.block].title, state.step ? () => openBlock(state.block) : null]);
       if (state.step) { parts.push([D.steps[state.step].path, () => openBlock(state.block)]); parts.push([D.steps[state.step].title, null]); }
@@ -2021,8 +2037,15 @@
     box.innerHTML = "";
     box.classList.remove("enter"); void box.offsetWidth; box.classList.add("enter");
     box.dataset.step = st.id;
-    add(box, h("div", { class: "where-am-i" }, `${esc(blockOf[st.block].title)} › ${esc(st.path)}`), withHelp(h("h2", {}, esc(st.title)), "step"), h("p", { class: "summary" }, md(st.summary)));
-    if (REP && state.rep !== REP.order[0]) box.appendChild(repBanner());
+    const mode = batMode(st.id), folded = mode === "battery" || mode === "replaced" || mode === "notrun";
+    box.dataset.bat = mode;
+    delete box.dataset.rep;
+    add(box, h("div", { class: "where-am-i" }, `${esc(blockOf[st.block].title)} › ${esc(st.path)}`), withHelp(h("h2", {}, esc(st.title)), "step"));
+    const summary = h("p", { class: "summary" }, md(st.summary));
+    if (st.id === BAT_STEP && REP) { box.appendChild(summary); repStep(box); box.appendChild(stepNav(st)); return; }
+    if (folded) box.appendChild(batLead(st.id, mode));
+    else { box.appendChild(summary); const tag = batTag(st); if (tag) box.appendChild(tag); }
+    const out = h("div", { class: "step-body" });
     if (st.io) {
       const kb = (k) => (k ? `<button type="button" class="vk-link" data-vk="${esc(k)}" title="Ir a su representación">${kindBadge(k)}</button> ` : "");
       const k = st.io.kinds || {};
@@ -2031,10 +2054,10 @@
         const t = $(`#detail .visual[data-kind="${b.dataset.vk}"]`);
         if (t) { t.scrollIntoView({ block: "center", behavior: "smooth" }); t.classList.toggle("flash", false); void t.offsetWidth; t.classList.add("flash"); }
       }));
-      box.appendChild(withHelp(add(h("div", { class: "io-wrap" }), io), "io"));
+      out.appendChild(withHelp(add(h("div", { class: "io-wrap" }), io), "io"));
     }
     for (const [k, name] of [["trial", "Ensayo de ejemplo"], ["rf", "Unidad de ejemplo"]]) {
-      if (st.examples && st.examples[k]) box.appendChild(h("div", { class: "example" }, `<b>${name}:</b> ${md(st.examples[k])}`));
+      if (st.examples && st.examples[k]) out.appendChild(h("div", { class: "example" }, `<b>${name}:</b> ${md(st.examples[k])}`));
     }
     // 0. what the data looks like on each side of the step
     const vis = stepVisuals(st);
@@ -2044,7 +2067,7 @@
       const grid = h("div", { class: "visuals" });
       vis.forEach((v, k) => { VKEY = `${st.id}#${k}`; const el = visualBlock(v, st); VKEY = null; if (el) grid.appendChild(el); });
       sec.appendChild(grid);
-      box.appendChild(sec);
+      out.appendChild(sec);
     }
     // 1. real values: the micro-traces (sample trials and aggregates), visible
     const grid = h("div", { class: "traces" });
@@ -2053,7 +2076,7 @@
       const sec = h("section", { class: "real", "aria-label": T("traces_title") });
       sec.appendChild(add(h("div", { class: "sec-head", translate: "no" }), tn("h3", {}, T("traces_title")), helpBtn("traces")));
       sec.appendChild(grid);
-      box.appendChild(sec);
+      out.appendChild(sec);
     }
     // 2. essential code and direct dependencies, in a drawer
     const cols = h("div", { class: "cols" });
@@ -2076,7 +2099,7 @@
         codeKids.push(more(x.title, [x.legend ? h("p", { class: "legend" }, esc(x.legend)) : null, table(x.head, x.rows.map((r) => r.map((c) => "`" + c + "`")))].filter(Boolean)));
       }
     }
-    box.appendChild(drawer("code-drawer", T("code_title"), T("code_hint"), "code", codeKids, '<span class="dr-icon" aria-hidden="true">{ }</span>'));
+    out.appendChild(drawer("code-drawer", T("code_title"), T("code_hint"), "code", codeKids, '<span class="dr-icon" aria-hidden="true">{ }</span>'));
     // 3. audit and verification, in a drawer: what is audited, recomputed checks, hashes, evidence from the run
     const auditKids = [];
     if (st.audit) auditKids.push(h("div", { class: "audit-goal" }, `<svg aria-hidden="true" width="16" height="18" viewBox="0 0 14 16"><path d="M7 0 L14 3 L14 8 C14 12 11 15 7 16 C3 15 0 12 0 8 L0 3 Z" class="shield"/></svg><span><b>Qué se audita:</b> <span class="audit-text">${md(st.audit)}</span></span>`));
@@ -2088,14 +2111,19 @@
       auditKids.push(itemBlock(st.evidence[0]));
       if (st.evidence.length > 1) auditKids.push(more(`Más evidencia (${st.evidence.length - 1})`, st.evidence.slice(1).map(itemBlock)));
     }
-    if (auditKids.length) box.appendChild(auditDrawer(auditKids));
+    if (auditKids.length) out.appendChild(auditDrawer(auditKids));
     // 4. bibliographic support, in a drawer: only when the step has verified references
     const rd = refsDrawer(st.references);
-    if (rd) box.appendChild(rd);
+    if (rd) out.appendChild(rd);
+    if (folded) { const p = batPanel(st.id); if (p) box.appendChild(p); box.appendChild(r4Ref([summary, out])); }
+    else box.appendChild(out);
+    box.appendChild(stepNav(st));
+  }
+  function stepNav(st) {
     const i = ORDER.indexOf(st.id);
-    box.appendChild(add(h("div", { class: "stepnav" }),
+    return add(h("div", { class: "stepnav" }),
       i > 0 ? btn(`◀ Antes se ejecuta: ${esc(D.steps[ORDER[i - 1]].title)}`, () => selectStep(ORDER[i - 1]), "btn btn-small", { "data-nav": "prev" }) : h("span"),
-      i < ORDER.length - 1 ? btn(`Después se ejecuta: ${esc(D.steps[ORDER[i + 1]].title)} ▶`, () => selectStep(ORDER[i + 1]), "btn btn-small", { "data-nav": "next" }) : h("span")));
+      i < ORDER.length - 1 ? btn(`Después se ejecuta: ${esc(D.steps[ORDER[i + 1]].title)} ▶`, () => selectStep(ORDER[i + 1]), "btn btn-small", { "data-nav": "next" }) : h("span"));
   }
 
   // ------------------------------------------------------------------ home page: scientific context (content.toml + Master Plan §5–§6)
@@ -2165,12 +2193,8 @@
       tn("div", { class: "rc-go" }, `${T("open")} →`)], { "data-open-cmp": "1" }));
     return row;
   }
-  function repBanner() {
-    return add(h("div", { class: "rep-banner", role: "note", translate: "no" }), tn("span", { class: "rep-chip", style: `--c:${repColor(state.rep)}` }, state.rep),
-      tn("span", {}, T("banner_rep", state.rep)), btn(esc(T("banner_go", state.rep)), () => openRep(state.rep), "btn btn-small btn-accent", { "data-open-rep": state.rep }));
-  }
-  function rvSection(title, helpKey, kids) {
-    return add(h("section", { class: "rv-sec" }), add(h("div", { class: "sec-head" }), tn("h3", {}, title), helpBtn(helpKey)), kids);
+  function rvSection(title, helpKey, kids) { // inside the pipeline the sections are not numbered (the numbers belonged to the old separate view)
+    return add(h("section", { class: "rv-sec" }), add(h("div", { class: "sec-head" }), tn("h3", {}, String(title).replace(/^\s*\d+\s*·\s*/, "")), helpBtn(helpKey)), kids);
   }
   const kvTable = (rows) => add(h("table", { class: "kv-table" }), add(h("tbody"), rows.map(([k, v]) => add(h("tr"), tn("th", {}, k), add(h("td"), v instanceof Node ? v : tn("span", {}, String(v)))))));
   const codeTxt = (v) => tn("code", {}, typeof v === "string" ? v : JSON.stringify(v));
@@ -2325,71 +2349,13 @@
       add(h("tbody"), it.code.map((r) => add(h("tr", { "data-status": r.status }), tn("td", {}, r.module), add(h("td"), tn("code", {}, r.sha256.slice(0, 16) + "…")),
         add(h("td"), tn("span", { class: `tag ${r.status === "verified" ? "ok" : "exp"}` }, r.status === "verified" ? `✓ ${T("verified")}` : T("experimental")))))))), "rep_code");
   }
-  function renderRepView() {
+  function renderRepView() { // only the comparison across representations; one representation lives inside the pipeline (p10)
     const sec = $("#rep-view");
-    sec.hidden = !REP || !(state.view === "rep" || state.view === "cmp");
-    if (sec.hidden) { sec.innerHTML = ""; return; }
+    sec.hidden = !REP || state.view !== "cmp";
     sec.innerHTML = "";
+    if (sec.hidden) return;
     sec.dataset.view = state.view;
-    if (state.view === "cmp") { renderCmp(sec); return; }
-    const id = state.rep, it = REP.items[id];
-    sec.dataset.rep = id;
-    const nav = add(h("div", { class: "rep-nav", role: "tablist" }), REP.order.map((r) => h("button", { type: "button", class: "rep-tab" + (r === id ? " current" : ""), role: "tab", "aria-selected": String(r === id), "data-rep": r, style: `--c:${repColor(r)}`, translate: "no", on: { click: () => openRep(r) } }, esc(r))),
-      btn(esc(T("cmp_card_title")), openCmp, "btn btn-small btn-accent", { "data-open-cmp": "1" }));
-    sec.appendChild(nav);
-    sec.appendChild(add(h("div", { class: "sec-head" }), tn("span", { class: "rep-chip big", style: `--c:${repColor(id)}` }, id), tn("h2", {}, `${repName(id)}`), helpBtn("rep_selector")));
-    sec.appendChild(add(h("p", { class: "summary" }), tn("span", {}, repBody(id)), document.createTextNode(" "), tn("span", { class: `tag ${it.status === "approved" ? "ok" : "warn"}` }, `${T("m_status")}: ${statusTxt(it)}`),
-      it.experimental ? tn("span", { class: "tag exp" }, T("experimental")) : null));
-    sec.appendChild(prelimNote());
-    // 1. common input
-    sec.appendChild(rvSection(T("sec_input"), "rep_input", [tn("p", {}, T("input_body", it.dims_in[0], it.dims_in[1], intL(it.fitted_on.n), intL(it.n_test))),
-      btn(esc(T("input_link")), () => openBlock("pre"), "btn btn-small", { "data-goto-block": "pre" })]));
-    // 2. the steps, with their exact parameters
-    const ol = h("ol", { class: "rv-steps" });
-    it.steps.forEach((st) => ol.appendChild(add(h("li"), tn("code", { class: "rv-step" }, st.step),
-      st.params && Object.keys(st.params).length ? kvTable(Object.entries(st.params).map(([k, v]) => [k, codeTxt(v)])) : null)));
-    const learned = it.steps.some((x) => x.step === "TangentSpaceCovariance") ? `${T("learned_ref")}; ${T("learned_scale")}` : it.standardise !== "none" ? T("learned_scale") : T("learned_none");
-    sec.appendChild(rvSection(T("sec_steps"), "rep_steps", [ol,
-      tn("p", {}, it.standardise !== "none" ? T("steps_after", it.standardise) : T("steps_none")),
-      add(h("p"), tn("b", {}, `${T("learned")}: `), tn("span", {}, learned))]));
-    // 3. tensor shapes
-    const S = it.sample;
-    const mid = !S ? "—" : S.kind === "timeseries" ? `${S.rows.length} ${T("channels")} × ${it.dims_in[1]} ${T("samples")}` :
-      S.kind === "matrix" ? `${S.rows.length} × ${S.cols.length} (${T("channels")})` : `${S.rows.length} ${T("channels")} × ${S.cols.length} ${S.cols.some((c) => String(c).includes("@")) ? T("band_windows") : T("bands")}`;
-    const shape = (lab, val, cls = "") => add(h("div", { class: `shape ${cls}` }), tn("span", { class: "sh-lab" }, lab), tn("b", {}, val));
-    sec.appendChild(rvSection(T("sec_shapes"), "rep_shapes", [add(h("div", { class: "shape-chain" }),
-      shape(T("shape_in"), `${it.dims_in[0]} ${T("channels")} × ${it.dims_in[1]} ${T("samples")}`), tn("span", { class: "sh-arrow", "aria-hidden": "true" }, "→"),
-      shape(T("shape_mid"), mid), tn("span", { class: "sh-arrow", "aria-hidden": "true" }, "→"),
-      shape(T("shape_out"), `${intL(it.dims_out)} ${T("features")}`, "out"), tn("span", { class: "sh-arrow", "aria-hidden": "true" }, "→"),
-      shape(T("shape_matrix"), `${intL(it.fitted_on.n)} × ${intL(it.dims_out)} / ${intL(it.n_test)} × ${intL(it.dims_out)}`))]));
-    // 4. models and hyperparameters
-    const P = it.predictor.representation || {}, Q = it.predictor.summaries || {}, K = it.classifier;
-    const predCard = add(h("div", { class: "card mcard" }), tn("h4", {}, `${T("predictor")} · Ridge`), tn("p", { class: "muted" }, T("predictor_body")), kvTable([
-      [T("k_estimator"), codeTxt(P.estimator || "—")], [T("k_input"), T("in_rep", intL(P.n_features))],
-      [T("k_fit"), `${intL(P.n_fit)} / ${intL(P.n_dev)} ${T("trials")}`],
-      [T("k_spearman"), `${numL(P.fit_spearman, 3)} · ${numL(P.dev_spearman, 3)}`],
-      [T("k_params"), codeTxt(`alpha = ${(P.params || {}).alpha}`)], [T("k_target"), codeTxt(P.target || "—")],
-      [T("in_summaries"), `${T("k_spearman")}: ${numL(Q.fit_spearman, 3)} · ${numL(Q.dev_spearman, 3)}`]]));
-    const src = K.source === "archived" ? T("source_archived") : T("source_fitted", K.n_iter, K.max_iter, K.converged ? T("converged") : T("not_converged"));
-    const clfCard = add(h("div", { class: "card mcard" }), tn("h4", {}, `${T("classifier")} · MLP`), tn("p", { class: "muted" }, T("classifier_body")), kvTable([
-      [T("k_estimator"), codeTxt(K.estimator || "sklearn.neural_network:MLPClassifier")], [T("k_params"), codeTxt(K.hidden_layer_sizes ? `hidden_layer_sizes = ${JSON.stringify(K.hidden_layer_sizes)}` : "RUN-0004 · mlp")],
-      [T("k_input"), T("in_rep", intL(K.input_dims || it.dims_out))], [T("k_source"), src]]));
-    sec.appendChild(rvSection(T("sec_models"), "rep_models", [add(h("div", { class: "mgrid" }), predCard, clfCard)]));
-    // 5. real values of the sample test trials
-    sec.appendChild(rvSection(T("sec_sample", S ? S.trials.length : 0), "rep_sample", [sampleBlock(it)]));
-    // 6. metrics
-    const M = it.metrics;
-    const tile = (lab, val, helpKey) => withHelp(add(h("div", { class: "stat" }), tn("b", {}, val), tn("span", {}, lab)), helpKey);
-    sec.appendChild(rvSection(T("sec_metrics"), "rep_metrics", [
-      add(h("div", { class: "stats" }), tile(T("m_accept_all"), statTxt(M.accept_all), "m_accept_all"), tile(T("m_half"), statTxt(M.half_coverage), "m_half"),
-        tile(T("m_dev"), statTxt(M.dev_spearman, (v) => numL(v, 3)), "m_dev"), tile(T("m_dims"), intL(it.dims_out), "m_dims"),
-        tile(T("m_minutes"), statTxt(M.minutes, (v) => numL(v, 1)), "m_minutes"), tile(T("m_n"), String(M.accept_all.n), "cmp_table")),
-      tn("p", { class: "legend small" }, T("mean_sd_note")),
-      chartFigure(T("curve_title"), "cmp_curve", (w) => curveChart(REP.order, id, w), [repLegend(REP.order)])]));
-    sec.appendChild(auditDrawer([codeTable(it), repChecks(it), tn("h3", {}, T("runs_title")), runsTable(it),
-      tn("p", { class: "legend small" }, T("planned", (REP.planned.blocks || []).length, (REP.planned.seeds || []).length, (REP.authorised_blocks || []).join(", "), REP.n_runs))]));
-    const rd = refsDrawer(XREFS[`rep:${id}`]);
-    if (rd) sec.appendChild(rd);
+    renderCmp(sec);
   }
   function renderCmp(sec) {
     const ids = REP.order;
@@ -2417,6 +2383,286 @@
     const rd = refsDrawer(XREFS.cmp);
     if (rd) sec.appendChild(rd);
   }
+  // ------------------------------------------------------------------ the representation as the pipeline's global state (DEC-0085)
+  // P01 shows RUN-0004, the full benchmark (9 models × 8 outer blocks × 3 seeds). Any other representation shows, inside
+  // the same five blocks, what its pinned block runs did: the shared loading and RUN-0004's fold-00 z-score, block 2's
+  // representation step (p10), one MLP on test, the reference models in inner folds, and only the metrics the runs
+  // computed. Steps the battery does not run are marked; RUN-0004's version of a step stays one click away, folded.
+  const BAT_STEP = "p10";
+  const isBattery = () => !!REP && state.rep !== REP.order[0];
+  const BAT_MODE = { t1: "battery", t2: "shared", t3: "replaced", t4: "battery", t5: "battery", t6: "notrun", t7: "battery", t8: "notrun", t9: "battery",
+    v1: "battery", v2: "battery", v3: "battery", v4: "battery", v5: "battery", r1: "battery", r2: "battery", r3: "notrun", r4: "battery", r5: "notrun", r6: "battery" };
+  function batMode(sid) {
+    if (!REP || !D.steps[sid]) return "full";
+    if (sid === BAT_STEP) return "rep";
+    if (!isBattery()) return D.steps[sid].block === "carga" ? "shared" : "full";
+    return BAT_MODE[sid] || "shared";
+  }
+  const roleOf = (it, m) => (it.models[m] ? it.models[m].role : "notrun");
+  const MODEL_IDS = () => ((SH.schemas && SH.schemas.model && SH.schemas.model.variants) || []).map((v) => v.id);
+  const yesNo = (b) => (b ? "✓" : "✗");
+  const short = (x) => (x ? `${String(x).slice(0, 12)}…` : "—");
+  function tTable(head, rows, cls = "") {
+    return add(h("div", { class: `table-wrap ${cls}`, translate: "no" }), add(h("table"),
+      add(h("thead"), add(h("tr"), head.map((x) => tn("th", {}, x)))),
+      add(h("tbody"), rows.map((r) => add(h("tr", r.attrs || {}), (r.cells || r).map((c) => (c instanceof Node ? add(h("td"), c) : tn("td", {}, String(c)))))))));
+  }
+  const goStep = (sid, label) => btn(esc(label), () => selectStep(sid, { from: "dep" }), "btn btn-small btn-accent", { "data-goto": sid, translate: "no" });
+  const cmpButton = () => add(h("div", { class: "res-cmp", translate: "no" }), btn(esc(T("res_cmp")), openCmp, "btn btn-small btn-accent", { "data-open-cmp": "1" }));
+  function batArgs(it) { return [it.id, intL(it.dims_out), it.seeds.join(" · "), it.runs.length, (REP.planned.blocks || []).length, intL(it.n_test)]; }
+  function batTag(st) {
+    if (batMode(st.id) !== "shared") return null;
+    const kids = [tn("span", { class: "rep-chip", style: `--c:${repColor(state.rep)}` }, state.rep), tn("span", {}, T(st.block === "carga" ? "bat_shared_load" : "bat_shared_pre", state.rep))];
+    if (["p4", "p5", "p6"].includes(st.id)) kids.push(tn("span", { class: "muted" }, T("bat_block1_only")));
+    return add(h("div", { class: "bat-tag", role: "note", translate: "no" }), kids);
+  }
+  function batLead(sid, mode) {
+    const it = REP.items[state.rep];
+    const [cls, txt] = { battery: ["ok", T("bat_badge_battery")], replaced: ["warn", T("bat_badge_replaced")], notrun: ["off", T("bat_badge_notrun")] }[mode];
+    return add(h("div", { class: `bat-lead ${mode}`, translate: "no" }),
+      add(h("div", { class: "bat-lead-head" }), tn("span", { class: "rep-chip", style: `--c:${repColor(state.rep)}` }, state.rep), tn("span", { class: `tag ${cls}` }, txt), helpBtn("bat_mode")),
+      tn("p", { class: "summary" }, T(`bl_${sid}`, ...batArgs(it))));
+  }
+  function r4Ref(kids) { // RUN-0004's version of the step, folded
+    const d = h("details", { class: "r4-ref" });
+    d.appendChild(add(h("summary", { translate: "no" }), tn("span", { class: "dr-title" }, T("r4_ref_title")), tn("span", { class: "dr-hint" }, T("r4_ref_hint"))));
+    d.appendChild(add(h("div", { class: "r4-inner" }), kids));
+    d.addEventListener("toggle", () => { if (d.open) mounted.forEach((m) => { if (d.contains(m.host)) redraw(m); }); });
+    return d;
+  }
+  function batBanner(bid) {
+    const it = REP.items[state.rep];
+    return add(h("div", { class: "rep-banner bat-banner", role: "note", translate: "no", "data-banner": bid }), tn("span", { class: "rep-chip", style: `--c:${repColor(state.rep)}` }, state.rep),
+      tn("span", {}, T(`bb_${bid}`, state.rep, intL(it.dims_out))),
+      bid === "pre" || bid === "train" ? btn(esc(T("bat_go_rep")), () => selectStep(BAT_STEP), "btn btn-small btn-accent", { "data-goto": BAT_STEP }) : null);
+  }
+  // ---- pieces of a representation, shared by block 2's step and the battery panels
+  function shapeChain(it) {
+    const S = it.sample;
+    const mid = !S ? "—" : S.kind === "timeseries" ? `${S.rows.length} ${T("channels")} × ${it.dims_in[1]} ${T("samples")}` :
+      S.kind === "matrix" ? `${S.rows.length} × ${S.cols.length} (${T("channels")})` : `${S.rows.length} ${T("channels")} × ${S.cols.length} ${S.cols.some((c) => String(c).includes("@")) ? T("band_windows") : T("bands")}`;
+    const shape = (lab, val, cls = "") => add(h("div", { class: `shape ${cls}` }), tn("span", { class: "sh-lab" }, lab), tn("b", {}, val));
+    const arrow = () => tn("span", { class: "sh-arrow", "aria-hidden": "true" }, "→");
+    return add(h("div", { class: "shape-chain", translate: "no", "data-dims": String(it.dims_out) }),
+      shape(T("shape_in"), `(N, ${it.dims_in[0]}, ${it.dims_in[1]})`), arrow(), shape(T("shape_mid"), mid), arrow(),
+      shape(T("shape_out"), `(N, ${intL(it.dims_out)})`, "out"), arrow(),
+      shape(T("shape_matrix"), `${intL(it.fitted_on.n)} × ${intL(it.dims_out)} / ${intL(it.n_test)} × ${intL(it.dims_out)}`));
+  }
+  function stepsList(it) {
+    const ol = h("ol", { class: "rv-steps", translate: "no" });
+    it.steps.forEach((x) => ol.appendChild(add(h("li"), tn("code", { class: "rv-step" }, x.step),
+      x.params && Object.keys(x.params).length ? kvTable(Object.entries(x.params).map(([k, v]) => [k, codeTxt(v)])) : null)));
+    const learned = it.steps.some((x) => x.step === "TangentSpaceCovariance") ? `${T("learned_ref")}; ${T("learned_scale")}` : it.standardise !== "none" ? T("learned_scale") : T("learned_none");
+    return [ol, tn("p", {}, it.standardise !== "none" ? T("steps_after", it.standardise) : T("steps_none")), add(h("p", { translate: "no" }), tn("b", {}, `${T("learned")}: `), tn("span", {}, learned))];
+  }
+  function predictorCard(it) {
+    const P = it.predictor.representation || {}, Q = it.predictor.summaries || {};
+    return add(h("div", { class: "card mcard", translate: "no" }), tn("h4", {}, `${T("predictor")} · Ridge`), tn("p", { class: "muted" }, T("predictor_body")), kvTable([
+      [T("k_estimator"), codeTxt(P.estimator || "—")], [T("k_input"), T("in_rep", intL(P.n_features))],
+      [T("k_fit"), `${intL(P.n_fit)} / ${intL(P.n_dev)} ${T("trials")}`],
+      [T("k_spearman"), `${numL(P.fit_spearman, 3)} · ${numL(P.dev_spearman, 3)}`],
+      [T("k_params"), codeTxt(`alpha = ${(P.params || {}).alpha}`)], [T("k_target"), codeTxt(P.target || "—")],
+      [T("in_summaries"), `${T("k_spearman")}: ${numL(Q.fit_spearman, 3)} · ${numL(Q.dev_spearman, 3)}`]]));
+  }
+  function referenceCard(it) {
+    const R = it.reference || {};
+    return add(h("div", { class: "card mcard", translate: "no" }), tn("h4", {}, T("ref_card_title")), tn("p", { class: "muted" }, T("ref_body")), kvTable([
+      [T("k_families"), codeTxt(Object.entries(R.families || {}).map(([f, ms]) => `${f}: ${ms.join(", ")}`).join(" · "))],
+      [T("k_combine"), codeTxt(R.combine || "—")], [T("k_input"), T("in_rep", intL(it.dims_out))],
+      [T("k_counts"), `${intL(R.n_scored)} / ${intL(R.n_predictor_fit)} / ${intL(R.n_development)}`]]));
+  }
+  function metricsBlock(it) {
+    const M = it.metrics;
+    const tile = (lab, val, helpKey) => withHelp(add(h("div", { class: "stat", translate: "no" }), tn("b", {}, val), tn("span", {}, lab)), helpKey);
+    return [add(h("div", { class: "stats" }), tile(T("m_accept_all"), statTxt(M.accept_all), "m_accept_all"), tile(T("m_half"), statTxt(M.half_coverage), "m_half"),
+        tile(T("m_dev"), statTxt(M.dev_spearman, (v) => numL(v, 3)), "m_dev"), tile(T("m_dims"), intL(it.dims_out), "m_dims"),
+        tile(T("m_minutes"), statTxt(M.minutes, (v) => numL(v, 1)), "m_minutes"), tile(T("m_n"), String(M.accept_all.n), "cmp_table")),
+      tn("p", { class: "legend small" }, T("mean_sd_note")),
+      chartFigure(T("curve_title"), "cmp_curve", (w) => curveChart(REP.order, it.id, w), [repLegend(REP.order)])];
+  }
+  function unitsGrid(it) {
+    const blocks = REP.planned.blocks || [];
+    const rows = MODEL_IDS().map((m) => {
+      const role = roleOf(it, m);
+      return { attrs: { "data-model": m, "data-role": role }, cells: [tn("code", {}, m), ...blocks.map((b) => {
+        const ran = it.blocks.includes(b);
+        if (ran && role === "test") return tn("span", { class: "u-cell test" }, it.seeds.join(" · "));
+        if (ran && role === "reference") return tn("span", { class: "u-cell ref" }, T("bat_cell_ref"));
+        return tn("span", { class: "u-cell off", title: T("bat_badge_notrun") }, "—");
+      })] };
+    });
+    return [tTable([T("h_model"), ...blocks.map((b) => `${T("h_block")} ${b}`)], rows, "units-grid"),
+      tn("p", { class: "legend small" }, T("bat_units_legend", it.seeds.join(" · "), (REP.authorised_blocks || []).join(", ")))];
+  }
+  function fitTable(it) {
+    return tTable([T("h_seed"), T("h_record"), T("h_source"), T("h_iter"), T("h_conv"), T("h_ntrain"), T("h_dims")], it.runs.map((r) => {
+      const c = r.clf || {}, f = c.refit;
+      const src = c.source === "archived" ? `${T("bat_archived", c.unit || "mlp")}${f ? ` · ${T("bat_refit")}` : ""}` : T("bat_fitted");
+      const it_ = f ? `${f.n_iter} / ${f.max_iter}` : c.n_iter != null ? `${c.n_iter} / ${c.max_iter}` : "—";
+      const conv = f ? f.converged : c.converged;
+      return { attrs: { "data-seed": String(r.seed) }, cells: [String(r.seed), r.record || "—", src, it_, conv == null ? "—" : yesNo(conv), c.n_train != null ? intL(c.n_train) : "—", intL(c.input_dims || it.dims_out)] };
+    }), "bat-fit");
+  }
+  function predTable(it) {
+    const S = it.sample || { labels: [] };
+    const rows = [];
+    it.runs.forEach((r) => (r.predictions ? r.predictions.rows : []).forEach((p, k) => rows.push({ attrs: { "data-seed": String(r.seed), "data-trial": p.trial },
+      cells: [String(r.seed), p.trial, S.labels[k] || "—", p.predicted, numL(p.p_left_button, 4), numL(p.p_right_button, 4)] })));
+    return tTable([T("h_seed"), T("trial"), T("h_true"), T("h_pred"), "p(left_button)", "p(right_button)"], rows, "bat-pred");
+  }
+  function predFileTable(it) {
+    return tTable([T("h_seed"), T("h_record"), T("h_source"), T("h_rows"), "SHA-256"], it.runs.map((r) => {
+      const p = r.predictions || {};
+      return [String(r.seed), r.record || "—", p.source === "archived" ? T("bat_archived", (r.clf || {}).unit || "mlp") : T("bat_fitted"), intL(p.n), tn("code", {}, short(p.sha256))];
+    }), "bat-predfile");
+  }
+  function labelsTable(it) {
+    return tTable([T("h_seed"), T("h_record"), T("h_n_test"), T("h_missing"), T("h_equal")], it.runs.map((r) => {
+      const L = r.labels || {};
+      return [String(r.seed), r.record || "—", intL(L.n_test), intL(L.n_missing), yesNo(L.equal_to_fold)];
+    }), "bat-labels");
+  }
+  function accTable(it) {
+    const rows = it.runs.map((r) => ({ attrs: { "data-seed": String(r.seed) }, cells: [String(r.seed), r.record || "—", r.run_id, pct(r.accept_all)] }));
+    rows.push({ attrs: { class: "mean-row" }, cells: [T("bat_mean"), "", `n = ${it.metrics.accept_all.n}`, statTxt(it.metrics.accept_all)] });
+    return tTable([T("h_seed"), T("h_record"), T("h_run"), T("m_accept_all")], rows, "bat-acc");
+  }
+  function innerTable(it) {
+    return tTable([T("h_fold"), T("h_fit_sessions"), T("h_n_fit"), T("h_scored"), T("h_n_scored")],
+      (it.inner || []).map((f) => [String(f.fold), String(f.fit_sessions), intL(f.n_fit), f.scored_sessions.join(", "), intL(f.n_scored)]), "bat-inner");
+  }
+  function filesTable(it) {
+    const names = [...new Set(it.runs.flatMap((r) => Object.keys(r.files || {})))];
+    return tTable([T("h_seed"), T("h_record"), ...names], it.runs.map((r) => [String(r.seed), r.record || "—", ...names.map((n) => tn("code", {}, short((r.files || {})[n])))]), "bat-files");
+  }
+  // ---- the model schema of a battery representation: same diagram, its real input dimension and roles
+  function groupLike(n, sep) { const s = String(Math.round(n)); return sep ? s.replace(/\B(?=(\d{3})+(?!\d))/g, sep) : s; }
+  function rangeLike(xs, sep) { const a = Math.min(...xs), b = Math.max(...xs); return a === b ? groupLike(a, sep) : `${groupLike(a, sep)}–${groupLike(b, sep)}`; }
+  function batArch(A0, it, role, M, rows, vid) {
+    // RUN-0004's architecture drawing, keeping only what the battery's runs determine: the input dimension, the
+    // panel hyperparameters of config.json and, for the MLP (the test classifier), the weights that follow from them
+    // and the stored prediction of the first sample trial. Values fitted in RUN-0004 (priors, support vectors, Platt
+    // maps, example probabilities of other models) are not shown; the reference models keep only their input.
+    const A = JSON.parse(JSON.stringify(A0)), d = it.dims_out, S = it.sample, hid = ((M.params || {}).hidden_layer_sizes || [100])[0];
+    const swap = (txt) => String(txt)
+      .replace(/1(\D?)450(?:\1)201/g, (m, sep) => groupLike(d * hid + hid + hid + 1, sep))
+      .replace(/1(\D?)450(?:\1)100/g, (m, sep) => groupLike((d + 1) * hid, sep))
+      .replace(/14(\D?)500/g, (m, sep) => groupLike(d, sep));
+    const g3 = (x) => String(Number(Number(x).toPrecision(3)));
+    // Hyperparameters drawn from RUN-0004's architecture that the battery's config.json does not record: they are
+    // scikit-learn defaults and are labelled as such (CHG-0024). batch_size = auto → min(200, n) uses the run's n.
+    const DEF = { "activación": "activation", solver: "solver", learning_rate_init: "learning_rate_init", batch_size: "batch_size" };
+    const bs = Math.min(200, it.fitted_on.n), mp = M.params || {};
+    const label = (l) => String(l)
+      .replace(/^(batch_size = auto → )\d+$/, (m, a) => a + bs)
+      .replace(/^(activación|solver|learning_rate_init|batch_size) = .*$/, (m, k) => (DEF[k] in mp ? m : `${m} · por defecto de scikit-learn`));
+    if (role !== "test") A.parts = A.parts.filter((p) => p.id === "in");
+    A.parts.forEach((p) => {
+      p.sub = swap(p.sub);
+      p.lines = (p.lines || []).map(swap).map(label);
+      if (p.desc) p.desc = swap(p.desc).replace(/min\(200, n\) = \d+/, `min(200, n) = ${bs}`);
+      p.params = [];
+      if (p.id === "in") {
+        if (S && S.kind !== "timeseries" && p.lines.length > 1) p.lines[1] = S.kind === "matrix" ? `${S.rows.length} × ${S.cols.length} → ${d}` : `${S.rows.length} × ${S.cols.length}`;
+        p.data = { ...(p.data || {}), n: d };
+        p.tdesc = T("bat_in_desc", intL(d), it.id);
+        p.params = role === "test" ? [["filas de entrenamiento", `${it.fitted_on.n}`, "classifier_fitted"], ["n_features", `${d}`, "representation_fitted"]] : [["n_features", `${d}`, "rep_inner_fold_fitted"]];
+      }
+      if (p.id === "h1" && p.data) p.data.weights = (d + 1) * hid;
+      if (p.id === "opt" && p.data) p.data.total = d * hid + hid + hid + 1;
+      if (p.id === "out") {
+        const run = it.runs.find((r) => r.seed === 72) || it.runs[0], first = run && run.predictions ? run.predictions.rows[0] : null;
+        if (first) {
+          const pr = [first.p_left_button, first.p_right_button];
+          p.data = { ...(p.data || {}), example: { trial: `#${String(first.trial).split("#").pop()}`, predicted: first.predicted, p: pr, classes: ["left_button", "right_button"] } };
+          p.lines = p.lines.slice(0, 2).concat([`1.er ensayo de prueba: izq. ${g3(pr[0])} · der. ${g3(pr[1])}`]);
+        } else { p.lines = p.lines.slice(0, 2); if (p.data) delete p.data.example; }
+      }
+    });
+    A.hp.sub = `[models.${vid}]`;
+    A.hp.lines = rows.map(([k, v]) => `${k} = ${v}`);
+    A.hp.params = rows;
+    A.hp.tdesc = T("bat_hp_desc");
+    A.hp.keys = rows.map((r) => r[0]);
+    return A;
+  }
+  function batSchema(it) {
+    const key = `model@${it.id}`;
+    if (SH.schemas[key]) return key;
+    const S = JSON.parse(JSON.stringify(SH.schemas.model)), d = it.dims_out, inner = it.inner || [];
+    S.nodes.forEach((n) => { if (n.id === "xtr") n.sub = `(${it.fitted_on.n}, ${d})`; if (n.id === "xte") n.sub = `(${it.n_test}, ${d})`; });
+    S.variants.forEach((v) => {
+      const role = roleOf(it, v.id), M = it.models[v.id];
+      v.role = role;
+      if (role === "notrun") { v.arch = null; v.params = {}; v.tnote = T("bat_badge_notrun"); return; }
+      v.tnote = role === "test" ? T("bat_variant_test", it.seeds.join(" · ")) : T("bat_variant_ref", inner.length);
+      const rows = Object.entries(M.params || {}).map(([k, x]) => [k, typeof x === "string" ? x : JSON.stringify(x), `config.json → models.${v.id}`]);
+      if (M.seed_param) rows.push([M.seed_param, it.seeds.join("/"), "config.json → campaign.seeds"]);
+      v.params = { build: rows };
+      if (role === "reference" && inner.length) {
+        const sep = (String(S.nodes.find((n) => n.id === "xtr").sub).match(/\d(\D)\d{3}/) || [])[1] || "";
+        v.subs = { ...(v.subs || {}), xtr: `(${rangeLike(inner.map((f) => f.n_fit), sep)}, ${d})`, xte: `(${rangeLike(inner.map((f) => f.n_scored), sep)}, ${d})` };
+      }
+      if (v.arch) v.arch = batArch(v.arch, it, role, M, rows, v.id);
+    });
+    SH.schemas[key] = S;
+    return key;
+  }
+  function batSchemaVisual(it, sid, focus) {
+    const ref = batSchema(it);
+    VKEY = `${sid}#bat#${it.id}`;
+    const el = schemaVisual({ kind: "schema", side: "out", title: "Arquitectura del modelado de una unidad", ref, focus, variant: "mlp" }, D.steps[sid]);
+    VKEY = null;
+    if (el) el.dataset.rep = it.id;
+    return el;
+  }
+  // ---- what the battery did in each step of blocks 3–5
+  function batPanel(sid) {
+    const it = REP.items[state.rep], blk = D.steps[sid].block, kids = [];
+    const metricBlock = blk === "eval" || blk === "res";
+    if (metricBlock) kids.push(prelimNote());
+    const sec = (title, helpKey, body) => kids.push(rvSection(title, helpKey, body));
+    switch (sid) {
+      case "t1": case "v5": sec(T("bat_units_title"), "bat_units", unitsGrid(it)); break;
+      case "t3": sec(T("sec_shapes"), "rep_shapes", [shapeChain(it), goStep(BAT_STEP, T("bat_go_rep"))]); break;
+      case "t4": sec(T("bat_models_title"), "rep_models", [batSchemaVisual(it, sid, "build"), add(h("div", { class: "mgrid" }), predictorCard(it), referenceCard(it))]); break;
+      case "t5": sec(T("bat_fit_title"), "rep_models", [batSchemaVisual(it, sid, "fit"), fitTable(it)]); break;
+      case "t7": sec(T("bat_pred_title"), "bat_pred", [batSchemaVisual(it, sid, "pred"), predTable(it)]); break;
+      case "t9": sec(T("bat_predfile_title"), "bat_pred", [predFileTable(it), predTable(it)]); break;
+      case "v1": sec(T("bat_predfile_title"), "bat_pred", [predFileTable(it)]); break;
+      case "v2": sec(T("bat_labels_title"), "bat_pred", [labelsTable(it)]); break;
+      case "v3": sec(T("bat_acc_title"), "m_accept_all", [accTable(it), tn("p", { class: "legend small" }, T("bat_not_computed"))]); break;
+      case "v4": sec(T("bat_checks_title"), "rep_code", [repChecks(it), codeTable(it)]); break;
+      case "r1": sec(T("runs_title"), "bat_units", [runsTable(it)]); break;
+      case "r2": sec(T("sec_metrics"), "rep_metrics", metricsBlock(it)); break;
+      case "r4": sec(T("bat_diff_title"), "bat_diff", [add(h("div", { class: "mgrid" }), predictorCard(it), referenceCard(it)), innerTable(it)]); break;
+      case "r6": sec(T("bat_files_title"), "bat_files", [filesTable(it)]); break;
+      default: break;
+    }
+    if (metricBlock) kids.push(cmpButton());
+    return kids.length ? add(h("div", { class: "bat-panel", "data-rep": it.id, "data-step": sid }), kids) : null;
+  }
+  // ---- block 2's representation step: what the selected representation does to the z-scored block
+  function repStep(box) {
+    const id = state.rep, it = REP.items[id], S = it.sample;
+    box.dataset.rep = id;
+    box.appendChild(add(h("div", { class: "bat-lead rep", translate: "no" }),
+      add(h("div", { class: "bat-lead-head" }), tn("span", { class: "rep-chip big", style: `--c:${repColor(id)}` }, id), tn("b", {}, repName(id)),
+        tn("span", { class: `tag ${it.status === "approved" ? "ok" : "warn"}` }, `${T("m_status")}: ${statusTxt(it)}`),
+        it.experimental ? tn("span", { class: "tag exp" }, T("experimental")) : null, helpBtn("rep_selector")),
+      tn("p", {}, repBody(id))));
+    if (!isBattery()) box.appendChild(add(h("div", { class: "bat-tag", role: "note", translate: "no" }), tn("span", {}, T("p10_p01_note")), goStep("t3", T("p10_go_t3"))));
+    box.appendChild(rvSection(T("sec_input"), "rep_input", [tn("p", {}, T("input_body", it.dims_in[0], it.dims_in[1], intL(it.fitted_on.n), intL(it.n_test)))]));
+    box.appendChild(rvSection(T("sec_steps"), "rep_steps", stepsList(it)));
+    box.appendChild(rvSection(T("sec_shapes"), "rep_shapes", [shapeChain(it)]));
+    box.appendChild(rvSection(T("sec_sample", S ? S.trials.length : 0), "rep_sample", [sampleBlock(it)]));
+    box.appendChild(drawer("code-drawer", T("code_title"), T("bat_code_hint", (it.code_items || []).length), "code", (it.code_items || []).map((c) => codeBlock(c, c.label)), '<span class="dr-icon" aria-hidden="true">{ }</span>'));
+    box.appendChild(auditDrawer([codeTable(it), repChecks(it), tn("h3", {}, T("runs_title")), runsTable(it),
+      tn("p", { class: "legend small" }, T("planned", (REP.planned.blocks || []).length, (REP.planned.seeds || []).length, (REP.authorised_blocks || []).join(", "), REP.n_runs))]));
+    const rd = refsDrawer(XREFS[`rep:${id}`]);
+    if (rd) box.appendChild(rd);
+  }
+
   function renderRepSelect() {
     const wrap = $("#rep-wrap");
     if (!REP) { wrap.hidden = true; return; }
@@ -2546,7 +2792,7 @@
   }
   function overview() { state.block = null; state.step = null; state.debug = false; state.view = null; render(); window.scrollTo(0, 0); }
   function openBlock(id) { state.block = id; state.step = null; state.debug = false; state.view = null; render(); }
-  function openRep(id) { state.rep = id; state.view = "rep"; state.block = null; state.step = null; state.debug = false; state.route = null; render(); window.scrollTo(0, 0); }
+  function openRep(id) { state.rep = id; state.route = null; selectStep(BAT_STEP); window.scrollTo(0, 0); }
   function openCmp() { state.view = "cmp"; state.block = null; state.step = null; state.debug = false; state.route = null; render(); window.scrollTo(0, 0); }
   function selectStep(id, opts = {}) {
     state.step = id; state.block = D.steps[id].block; state.debug = false; state.view = null;
@@ -2581,13 +2827,14 @@
     writeHash.last = hash; // what the address bar should show (browsers throttle replaceState under heavy use)
     try { history.replaceState(null, "", hash ? `#${hash}` : location.pathname + location.search); } catch (e) { /* file:// in some browsers */ }
   }
-  function readHash() {
-    const p = new URLSearchParams(location.hash.replace(/^#/, ""));
+  function readHash(raw = location.hash) {
+    const p = new URLSearchParams(String(raw).replace(/^#/, ""));
     state.debug = p.get("v") === "debug" && !!D.debug;
-    state.view = REP && ["rep", "cmp"].includes(p.get("v")) ? p.get("v") : null;
+    state.view = REP && p.get("v") === "cmp" ? "cmp" : null;
     state.rep = REP && REP.items[p.get("rep")] ? p.get("rep") : (state.rep || (REP ? REP.order[0] : null));
     state.block = blockOf[p.get("b")] ? p.get("b") : null;
     state.step = D.steps[p.get("s")] ? p.get("s") : null;
+    if (REP && p.get("v") === "rep" && !state.step) state.step = BAT_STEP; // the old separate view: now the representation step of block 2
     if (state.step) state.block = D.steps[state.step].block;
     const r = D.routes.find((x) => x.id === p.get("r"));
     state.route = r ? r.id : null;
@@ -2723,6 +2970,12 @@
       expect(!det.hidden && det.dataset.step === sid, `${where}: detail of ${sid}`);
       expect($("#map .expansion").dataset.block === st.block, `${where}: block ${st.block} expanded`);
       expect($$("#map .node.active").length === 1 && $("#map .node.active").dataset.step === sid, `${where}: active node`);
+      if (REP && sid === BAT_STEP) { // block 2's representation step: drawn from the selected representation, not from RUN-0004's spec
+        const it = REP.items[state.rep];
+        expect(det.dataset.rep === state.rep && $(".shape-chain", det).dataset.dims === String(it.dims_out) && $$(".code-drawer .codeblock", det).length === it.code_items.length &&
+          $$(".rv-checks li", det).length === it.checks.length, `${where}: representation step of ${state.rep}`);
+        return;
+      }
       const main = $(".main-code .codeblock", det);
       expect(main && $(".ln.hit .n", main).textContent === String(st.main.line), `${where}: highlighted line`);
       expect(!!main && (!st.main.vscode) === !$("a.btn", main), `${where}: editor link only in the local build`);
@@ -2942,51 +3195,134 @@
     for (const sid of ORDER) {
       const st = D.steps[sid];
       selectStep(sid); flush();
-      const det = $("#detail");
+      const det = $("#detail"), isRep = !!REP && sid === BAT_STEP;
       expect(!!$("h2 button.help", det) && !!$(".code-drawer", det) && !$(".code-drawer", det).open, `${sid}: help on the title, code in a closed drawer`);
-      expect(!!$(".audit-drawer", det) === !!(st.audit || st.checks.length || st.evidence.length) && !($(".audit-drawer", det) || {}).open, `${sid}: audit drawer closed by default`);
+      expect(!!$(".audit-drawer", det) === (isRep || !!(st.audit || st.checks.length || st.evidence.length)) && !($(".audit-drawer", det) || {}).open, `${sid}: audit drawer closed by default`);
       expect(!$$(".checklist", det).some((c) => !c.closest(".audit-drawer")), `${sid}: no check list outside the audit drawer`);
+      const refs = isRep ? (XREFS[`rep:${state.rep}`] || []) : st.references;
       const cards = $$(".ref-card", det);
-      expect(cards.length === st.references.length, `${sid}: ${cards.length} bibliography cards, expected ${st.references.length}`);
-      cards.forEach((c, k) => expect(c.textContent.includes(st.references[k].quote) && c.textContent.includes(st.references[k].page), `${sid}: reference ${st.references[k].id} shows its quote and page`));
+      expect(cards.length === refs.length, `${sid}: ${cards.length} bibliography cards, expected ${refs.length}`);
+      cards.forEach((c, k) => expect(c.textContent.includes(refs[k].quote) && c.textContent.includes(refs[k].page), `${sid}: reference ${refs[k].id} shows its quote and page`));
       counts2.bib_cards += cards.length;
     }
     if (REP) {
+      // ---- the representation is the pipeline's global state: blocks 2-5 follow the selector (DEC-0085)
       const sel = $("#rep-select");
       expect(!$("#rep-wrap").hidden && $$("option", sel).length === REP.order.length, `selector: ${$$("option", sel).length} representations, expected ${REP.order.length}`);
+      const digits = (t) => String(t || "").replace(/\D/g, "");
       for (const id of REP.order) {
         overview(); flush();
-        sel.value = id; sel.dispatchEvent(new Event("change"));
-        expect(state.rep === id && $(".rc-rep") && $(".rc-rep").dataset.repId === id, `selector: ${id} updates the home card`);
-        openBlock("res"); flush();
-        expect(!!$("#map .rep-banner") === (id !== REP.order[0]) && !!$("#map [data-open-cmp]"), `${id}: banner on the blocks and comparison button in Results`);
-        overview(); flush();
-        click($(".rc-rep"), `${id}: home card`); flush();
-        const v = $("#rep-view"), it = REP.items[id];
-        expect(!v.hidden && v.dataset.rep === id && $("#map").hidden && writeHash.last.includes("v=rep") && writeHash.last.includes(`rep=${id}`), `${id}: representation view and hash`);
-        expect($$(".rv-sec", v).length === 6 && !!$(".prelim", v), `${id}: six sections and the preliminary label`);
-        expect($$(".rv-steps > li", v).length === it.steps.length, `${id}: ${it.steps.length} steps`);
+        sel.value = id; sel.dispatchEvent(new Event("change")); flush();
+        const it = REP.items[id], bat = id !== REP.order[0];
+        expect(state.rep === id && $(".rc-rep") && $(".rc-rep").dataset.repId === id && writeHash.last.includes(`rep=${id}`), `selector: ${id} updates the home card and the hash`);
+        // block 1: shared by the whole battery
+        openBlock("carga"); flush();
+        expect(!!$('#map .bat-banner[data-banner="carga"]'), `${id}: block 1 says loading and windowing are shared`);
+        selectStep("b4"); flush();
+        expect($("#detail").dataset.bat === "shared" && !!$("#detail .bat-tag"), `${id}: b4 carries the shared tag`);
+        // block 2: the lane and the representation step
+        openBlock("pre"); flush();
+        const node = $(`#map .node[data-step="${BAT_STEP}"]`);
+        expect(!!node && $(".nrep", node).textContent.includes(id) && digits($(".nrep", node).textContent).endsWith(String(it.dims_out)), `${id}: block 2's lane shows ${id} and ${it.dims_out}`);
+        expect(!!$('#map .bat-banner[data-banner="pre"]') === bat, `${id}: block 2 banner only for a battery representation`);
+        if (bat) expect($$('#map .node[data-bat="shared"]').length === 9, `${id}: the nine preprocessing steps of RUN-0004 marked shared`);
+        click(node, `${id}: representation node`); flush();
+        let det = $("#detail");
+        expect(det.dataset.step === BAT_STEP && det.dataset.rep === id && writeHash.last.includes(`s=${BAT_STEP}`), `${id}: representation step and hash`);
+        expect($$(".rv-steps > li", det).length === it.steps.length && $(".shape-chain", det).dataset.dims === String(it.dims_out), `${id}: ${it.steps.length} steps and the shape chain to ${it.dims_out}`);
+        expect($$(".code-drawer .codeblock", det).length === it.code_items.length && it.code_items.length > 0 &&
+          it.code_items.every((c) => c.file.endsWith("preprocessing/representations.py")), `${id}: ${it.code_items.length} exact classes of representations.py in the code drawer`);
+        expect(!!$(".bat-tag", det) === !bat, `${id}: P01's note on RUN-0004's flattening only for P01`);
         const S = it.sample;
         if (S) {
           S.trials.forEach((t) => {
-            $(`.rv-sample .chip[data-trial="${t}"]`, v).dispatchEvent(new MouseEvent("click", { bubbles: true }));
-            const n = $$(".rv-heat rect.cell", v).length;
-            expect(n === S.rows.length * S.cols.length && $(".rv-heat-host", v).dataset.trial === t, `${id}: trial ${t}: ${n} cells, expected ${S.rows.length * S.cols.length}`);
+            $(`.rv-sample .chip[data-trial="${t}"]`, det).dispatchEvent(new MouseEvent("click", { bubbles: true }));
+            const n = $$(".rv-heat rect.cell", det).length;
+            expect(n === S.rows.length * S.cols.length && $(".rv-heat-host", det).dataset.trial === t, `${id}: trial ${t}: ${n} cells, expected ${S.rows.length * S.cols.length}`);
             counts2.rep_cells += n;
           });
         }
-        expect($$(".rv-checks li", v).length === it.checks.length && !$(".rv-checks li.bad", v), `${id}: ${it.checks.length} reproduction checks rendered, none failed`);
+        expect($$(".rv-checks li", det).length === it.checks.length && !$(".rv-checks li.bad", det), `${id}: ${it.checks.length} reproduction checks rendered, none failed`);
         counts2.rep_checks += it.checks.length;
-        expect($$(".rv-runs tbody tr", v).length === it.runs.length && $$(".rv-code tbody tr", v).length === it.code.length, `${id}: runs and code modules`);
-        expect(!!$('.rv-code tr[data-status="experimental"]', v) === it.code.some((c) => c.status === "experimental"), `${id}: experimental modules labelled`);
-        expect($$("svg.cmp-curve .cgroup", v).length === REP.order.length && !!$(`svg.cmp-curve .cgroup[data-rep="${id}"]:not(.dim)`, v), `${id}: accuracy-coverage curve with this representation in focus`);
-        expect($$(".ref-card", v).length === (XREFS[`rep:${id}`] || []).length, `${id}: bibliography cards`);
-        counts2.bib_cards += $$(".ref-card", v).length;
-        tryHelps(v, id);
-        overflow(`rep ${id}`);
+        expect($$(".rv-runs tbody tr", det).length === it.runs.length && $$(".rv-code tbody tr", det).length === it.code.length, `${id}: runs and code modules in the audit drawer`);
+        expect(!!$('.rv-code tr[data-status="experimental"]', det) === it.code.some((c) => c.status === "experimental"), `${id}: experimental modules labelled`);
+        expect($$(".ref-card", det).length === (XREFS[`rep:${id}`] || []).length, `${id}: bibliography cards`);
+        tryHelps(det, `${id} ${BAT_STEP}`);
+        overflow(`${id} ${BAT_STEP}`);
+        // block 3: what the battery trains
+        openBlock("train"); flush();
+        expect(!!$('#map .bat-banner[data-banner="train"]') === bat, `${id}: block 3 banner only for a battery representation`);
+        if (bat) expect(["t6", "t8"].every((x) => $(`#map .node[data-step="${x}"]`).classList.contains("bat-notrun")) && $('#map .node[data-step="t3"]').classList.contains("bat-replaced"), `${id}: block 3 lanes mark t6, t8 not run and t3 replaced`);
+        selectStep("t4"); flush(); det = $("#detail");
+        if (!bat) {
+          const fig = $('#detail .visual[data-kind="schema"]');
+          expect(det.dataset.bat === "full" && !$(".bat-lead", det) && !$(".r4-ref", det) && $$(".chip[data-variant]", fig).length === SH.schemas.model.variants.length && !$(".chip[data-role]", fig), `${id}: t4 shows RUN-0004's nine models in full`);
+        } else {
+          expect(det.dataset.bat === "battery" && !!$(".bat-lead", det) && !!$(".r4-ref", det) && !$(".r4-ref", det).open, `${id}: t4 battery lead, RUN-0004 folded`);
+          const fig = $('.bat-panel .visual[data-kind="schema"]', det);
+          expect(!!fig && fig.dataset.rep === id && digits($('.snode[data-node="xtr"] .ssub', fig).textContent).endsWith(String(it.dims_out)) &&
+            digits($('.snode[data-node="xte"] .ssub', fig).textContent).endsWith(String(it.dims_out)), `${id}: t4 schema input dimension ${it.dims_out}`);
+          for (const m of $$(".chip[data-variant]", fig).map((c) => c.dataset.variant)) {
+            const role = it.models[m] ? it.models[m].role : "notrun", chip = $(`.chip[data-variant="${m}"]`, fig);
+            expect(chip.dataset.role === role, `${id}: t4 model ${m} is ${chip.dataset.role}, expected ${role}`);
+            chip.dispatchEvent(new MouseEvent("click", { bubbles: true })); flush();
+            expect(!!$(`.schema-panel .sp-role.${role}`, fig), `${id}: t4 ${m} panel names its role`);
+            if (role !== "notrun") {
+              expect(digits($('.apart[data-part="in"] .asub', fig).textContent).endsWith(String(it.dims_out)), `${id}: t4 ${m} architecture input = ${it.dims_out}`);
+              $('.apart[data-part="hp"]', fig).dispatchEvent(new MouseEvent("click", { bubbles: true }));
+              const hp = $(".schema-panel", fig).textContent;
+              expect(Object.keys(it.models[m].params).every((k) => hp.includes(k)), `${id}: t4 ${m} hyperparameters from the runs' config.json`);
+            } else expect(!$(".arch", fig), `${id}: t4 ${m} has no architecture (not run)`);
+          }
+          expect(["test", "reference"].every((r) => Object.values(it.models).some((x) => x.role === r)) && Object.values(it.models).filter((x) => x.role === "reference").length === 6, `${id}: one test model and six reference models`);
+          {
+            const A = SH.schemas[`model@${id}`].variants.find((x) => x.id === "mlp").arch, mp = it.models.mlp.params, hid = (mp.hidden_layer_sizes || [100])[0];
+            const ls = A.parts.flatMap((p) => p.lines || []), def = (k) => ls.some((l) => l.startsWith(`${k} =`) && l.endsWith("· por defecto de scikit-learn"));
+            expect(["activación", "solver", "learning_rate_init", "batch_size"].every(def) && Object.keys(mp).every((k) => !def(k)), `${id}: t4 MLP labels the scikit-learn defaults and only them`);
+            expect(digits(A.parts.find((p) => p.id === "opt").desc).includes(String(it.dims_out * hid + 2 * hid + 1)) && digits(A.parts.find((p) => p.id === "h1").desc).includes(String(it.dims_out)), `${id}: t4 MLP descriptions follow the dimension ${it.dims_out}`);
+          }
+          tryHelps(det, `${id} t4`);
+          overflow(`${id} t4`);
+          selectStep("t1"); flush(); det = $("#detail");
+          expect($$(".units-grid .u-cell.test", det).length === it.blocks.length && $$(".units-grid .u-cell.ref", det).length === 6 * it.blocks.length &&
+            $$(".units-grid tbody tr", det).length === SH.schemas.model.variants.length, `${id}: t1 units: test classifier and six reference models in block ${it.blocks.join(", ")}`);
+          selectStep("t3"); flush();
+          expect($("#detail").dataset.bat === "replaced" && !!$(`#detail [data-goto="${BAT_STEP}"]`), `${id}: t3 replaced by the representation step`);
+          for (const x of ["t6", "t8", "r3", "r5"]) { selectStep(x); flush(); expect($("#detail").dataset.bat === "notrun" && !!$("#detail .bat-lead.notrun") && !!$("#detail .r4-ref"), `${id}: ${x} not run in the battery`); }
+          selectStep("t5"); flush();
+          expect($$("#detail .bat-fit tbody tr").length === it.runs.length, `${id}: t5 one fit row per run`);
+          selectStep("t7"); flush();
+          const nPred = it.runs.length * (S ? S.trials.length : 0);
+          expect($$("#detail .bat-pred tbody tr").length === nPred && nPred > 0, `${id}: t7 predictions of the sample trials (${nPred})`);
+          selectStep("t9"); flush();
+          expect($$("#detail .bat-predfile tbody tr").length === it.runs.length && $$("#detail .bat-pred tbody tr").length === nPred, `${id}: t9 file and rows`);
+        }
+        // blocks 4 and 5: only the metrics each run computed, the preliminary label, the comparison one click away
+        for (const x of ["v1", "v2", "v3", "v4", "v5", "r1", "r2", "r3", "r4", "r5", "r6"]) {
+          selectStep(x); flush(); det = $("#detail");
+          if (bat) {
+            expect(det.dataset.bat === BAT_MODE[x] && !!$(".bat-panel .prelim", det) && !!$(".bat-panel [data-open-cmp]", det), `${id}: ${x} battery (${BAT_MODE[x]}) with the preliminary label and the comparison`);
+            expect(!$(".bat-panel svg.confusion, .bat-panel .chart.confusion", det), `${id}: ${x} no confusion matrix computed by the viewer`);
+            tryHelps($(".bat-panel", det), `${id} ${x}`);
+          } else expect(det.dataset.bat === "full" && !$(".bat-panel", det) && !$(".bat-lead", det), `${id}: ${x} shows RUN-0004`);
+          overflow(`${id} ${x}`);
+        }
+        if (bat) {
+          selectStep("v3"); flush();
+          expect($$("#detail .bat-acc tbody tr").length === it.runs.length + 1 && $("#detail .bat-acc .mean-row").textContent.includes("±") === (it.metrics.accept_all.n >= 2), `${id}: v3 accept-all per run, mean ± SD only with n >= 2`);
+          selectStep("r2"); flush();
+          expect(!!$(`#detail svg.cmp-curve .cgroup[data-rep="${id}"]:not(.dim)`), `${id}: r2 curve with ${id} in focus`);
+          openBlock("res"); flush();
+          expect(!!$("#map .prelim") && !!$("#map [data-open-cmp]"), `${id}: block 5 header keeps the preliminary label and the comparison button`);
+        }
         counts2.rep_views += 1;
       }
-      click($("#rep-view [data-open-cmp]"), "comparison button"); flush();
+      // the old address of the separate view lands on block 2's representation step
+      readHash(`#v=rep&rep=${REP.order[2]}&lang=${LANG}`); render(); flush();
+      expect(state.step === BAT_STEP && state.rep === REP.order[2] && !state.view && $("#detail").dataset.rep === REP.order[2] && writeHash.last.includes(`s=${BAT_STEP}`) && !writeHash.last.includes("v=rep"),
+        `old #v=rep&rep= opens the representation step (step ${state.step}, rep ${state.rep}, view ${state.view}, hash ${writeHash.last})`);
+      openBlock("res"); flush();
+      click($("#map [data-open-cmp]"), "comparison button"); flush();
       const v = $("#rep-view");
       expect(v.dataset.view === "cmp" && writeHash.last.includes("v=cmp"), "comparison: view and hash");
       expect($$(".cmp-table tbody tr", v).length === REP.order.length && !!$(".prelim", v), "comparison: one row per representation and the preliminary label");
@@ -2999,8 +3335,8 @@
       counts2.bib_cards += $$(".ref-card", v).length;
       tryHelps(v, "comparison");
       overflow("comparison");
-      $(`.cmp-table tr[data-rep="${REP.order[1]}"]`, v).dispatchEvent(new MouseEvent("click", { bubbles: true }));
-      expect($("#rep-view").dataset.rep === REP.order[1], "comparison: a row opens its representation");
+      $(`.cmp-table tr[data-rep="${REP.order[1]}"]`, v).dispatchEvent(new MouseEvent("click", { bubbles: true })); flush();
+      expect(state.step === BAT_STEP && $("#detail").dataset.rep === REP.order[1] && $("#rep-view").hidden, "comparison: a row opens its representation step");
       state.rep = REP.order[0];
     }
     overview();
@@ -3035,7 +3371,15 @@
         overflow(`${L}: ${sid}`);
       }
       if (REP) {
-        for (const id of REP.order) { openRep(id); flush(); i18nFlush(); left += check($("#rep-view"), `${L}: rep ${id}`) + check($("#crumbs"), `${L}: rep ${id} crumbs`); overflow(`${L}: rep ${id}`); }
+        for (const id of REP.order) {
+          state.rep = id;
+          for (const x of [BAT_STEP, "t1", "t3", "t4", "t5", "t6", "t7", "t9", "v1", "v2", "v3", "v4", "v5", "r1", "r2", "r4", "r6"]) {
+            selectStep(x); flush(); i18nFlush();
+            left += check($("#detail"), `${L}: ${id} ${x}`) + check($("#map"), `${L}: ${id} ${x} map`) + check($("#crumbs"), `${L}: ${id} ${x} crumbs`);
+            overflow(`${L}: ${id} ${x}`);
+          }
+        }
+        state.rep = REP.order[0];
         openCmp(); flush(); i18nFlush(); left += check($("#rep-view"), `${L}: comparison`); overflow(`${L}: comparison`);
         overview(); flush();
       }
