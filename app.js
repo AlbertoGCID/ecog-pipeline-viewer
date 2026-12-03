@@ -15,7 +15,7 @@
   const blockOf = Object.fromEntries(D.blocks.map((b) => [b.id, b]));
   const ORDER = D.blocks.flatMap((b) => b.paths.flatMap((p) => p.steps));
   const KIND = { caller: "Lo llama", delegate: "Delega en", config: "Configuración", input: "Recibe de una etapa anterior", output: "Produce" };
-  const state = { block: null, step: null, route: null, ri: 0, debug: false, view: null, rep: null };
+  const state = { block: null, step: null, route: null, ri: 0, debug: false, view: null, rep: null, elem: null, hs: null };
   const mounted = []; // charts to redraw on resize
   const SVGNS = "http://www.w3.org/2000/svg";
 
@@ -274,8 +274,10 @@
   const REP = D.reps && D.reps.order && D.reps.order.length ? D.reps : null;
   const XREFS = D.refs || {};
   const pick = (o) => (o == null ? undefined : typeof o === "string" ? o : (o[LANG] ?? o.en ?? o.es));
+  const T_MISSING = new Set(); // curated keys asked for but absent from content.toml (?selftest reports them)
   function T(key, ...args) {
     const o = C.ui[key];
+    if (!o) T_MISSING.add(key);
     return String(o ? pick(o) : key).replace(/\{(\d+)\}/g, (_, i) => (args[+i] ?? ""));
   }
   const tn = (tag, attrs, text) => { const e = h(tag, { translate: "no", ...(attrs || {}) }); if (text !== undefined) e.textContent = text; return e; };
@@ -353,7 +355,7 @@
   }
   function refsDrawer(list) {
     if (!list || !list.length) return null;
-    return drawer("refs-drawer", T("biblio_title"), T("biblio_hint", list.length), "refs", [add(h("div", { class: "refs", translate: "no" }), list.map(refCard))],
+    return drawer("refs-drawer", T("biblio_title_n", list.length), T("biblio_hint", list.length), "refs", [add(h("div", { class: "refs", translate: "no" }), list.map(refCard))],
       '<span class="dr-icon" aria-hidden="true">❝</span>');
   }
 
@@ -1710,6 +1712,7 @@
   function archVisual(A, model, ui, pick) {
     const box = h("div", { class: "arch", "data-family": A.family, "data-model": model });
     box.appendChild(h("div", { class: "arch-head" }, `<b>${esc(A.title)}</b><span class="muted">Pulsa una parte: su código y sus parámetros efectivos aparecen abajo. Los dibujos son esquemáticos; los números, los registrados por el run.</span>`));
+    { const sb = simButton(A, box); if (sb) box.appendChild(sb); }
     const host = h("div", { class: "chart-host" });
     box.appendChild(host);
     const example = (A.parts.find((p) => p.id === "out") || { data: {} }).data.example;
@@ -1799,7 +1802,7 @@
   function renderFlow(host) {
     const W = Math.max(300, host.clientWidth || 1000), vertical = W < 760;
     const n = D.blocks.length, gap = vertical ? 26 : 34;
-    const cw = vertical ? W - 2 : (W - gap * (n - 1)) / n, ch = vertical ? 92 : 178;
+    const cw = vertical ? W - 2 : (W - gap * (n - 1)) / n, ch = vertical ? 92 : 160;
     const H = vertical ? n * ch + (n - 1) * gap + 4 : ch + 6;
     const svg = s("svg", { width: W, height: H, viewBox: `0 0 ${W} ${H}`, class: "flow", role: "list", "aria-label": "Los cinco bloques del pipeline, en orden de ejecución" });
     const defs = s("defs");
@@ -1932,7 +1935,7 @@
       const entry = { host, draw: () => renderFlow(host) };
       mounted.push(entry);
       requestAnimationFrame(() => { host.innerHTML = ""; host.appendChild(renderFlow(host)); });
-      if (REP) map.appendChild(repCards());
+      if (D.elements) map.appendChild(elemPanel());
       return;
     }
     const strip = h("div", { class: "strip", role: "tablist", "aria-label": "Bloques" });
@@ -1941,8 +1944,15 @@
         on: { click: () => (state.block === b.id && !state.step ? overview() : openBlock(b.id)) } }, `<span class="bn">${i + 1}</span>${esc(b.title)}`));
       if (i < D.blocks.length - 1) strip.appendChild(h("span", { class: "pill-arrow", "aria-hidden": "true" }, "›"));
     });
-    map.appendChild(strip);
     const b = blockOf[state.block], bi = D.blocks.indexOf(b), k = counts(b);
+    // CHG-0027: the blocks and the steps of the open block stay at the top while the step is read
+    const steps = h("div", { class: "stepchips", role: "toolbar", "aria-label": "Pasos" });
+    b.paths.forEach((pa, pi) => {
+      if (pi) steps.appendChild(h("span", { class: "sc-sep", "aria-hidden": "true" }, "·"));
+      pa.steps.forEach((sid) => steps.appendChild(h("button", { type: "button", class: "sc" + (sid === state.step ? " current" : "") + (D.steps[sid].audit ? " sc-audit" : ""), "data-step": sid,
+        "aria-current": sid === state.step ? "step" : null, on: { click: () => selectStep(sid, { from: "chips" }) } }, esc(D.steps[sid].title))));
+    });
+    map.appendChild(add(h("div", { class: "stepbar" }), strip, steps));
     const exp = h("div", { class: "expansion", "data-block": b.id });
     exp.appendChild(add(h("div", { class: "exp-head" }),
       add(h("div"), h("h2", {}, `${bi + 1} · ${esc(b.title)}`), h("p", { class: "legend" }, md(b.blurb) + ` <span class="muted">· ${k.steps} pasos · ${k.audit} críticos · ✓ ${k.checks}</span>`)),
@@ -1996,6 +2006,7 @@
   function renderCrumbs() {
     const c = $("#crumbs");
     c.innerHTML = "";
+    c.hidden = !(state.block || state.debug || state.view);
     const parts = [["Vista general", state.block || state.debug || state.view ? overview : null]];
     if (state.debug) parts.push(["Depuración", null]);
     if (state.view) parts.push([T("cmp_title"), null]);
@@ -2135,11 +2146,29 @@
       if (st.evidence.length > 1) auditKids.push(more(`Más evidencia (${st.evidence.length - 1})`, st.evidence.slice(1).map(itemBlock)));
     }
     if (auditKids.length) out.appendChild(auditDrawer(auditKids));
-    // 4. bibliographic support, in a drawer: only when the step has verified references
+    // 4. bibliographic support, in a drawer at the foot of the step (CHG-0026: also outside the folded RUN-0004 version)
     const rd = refsDrawer(st.references);
-    if (rd) out.appendChild(rd);
-    if (folded) { const p = batPanel(st.id); if (p) box.appendChild(p); box.appendChild(r4Ref([summary, out])); }
-    else box.appendChild(out);
+    // CHG-0027: two columns: the visual canvas (visuals and media) and an inspector with tabs (summary, real values,
+    // code, bibliography, audit); battery steps keep their panel on the left and RUN-0004's version in a tab
+    const media0 = mediaFor(st.id).map(mediaBlock);
+    let canvasKids, panes;
+    if (folded) {
+      // only direct children are moved: a visual may contain elements with the same class names (e.g. an "example" run)
+      const p = batPanel(st.id), lead = $(":scope > .bat-lead", box);
+      canvasKids = [p, ...media0];
+      panes = { sum: [lead].filter(Boolean), r4: [r4Ref([summary, out])], refs: rd ? [rd] : [] };
+    } else {
+      const repr = $(":scope > .repr", out);
+      if (repr && media0.length) add($(":scope > .visuals", repr), media0);
+      canvasKids = repr ? [repr] : media0.length ? [add(h("div", { class: "visuals" }), media0)] : [];
+      panes = { sum: [summary, $(":scope > .bat-tag", box), $(":scope > .io-wrap", out), ...$$(":scope > .example", out)].filter(Boolean), data: [$(":scope > .real", out)].filter(Boolean),
+        code: [$(":scope > .code-drawer", out)].filter(Boolean), refs: rd ? [rd] : [], audit: [$(":scope > .audit-drawer", out)].filter(Boolean) };
+    }
+    const canvas = add(h("div", { class: "canvas" }), canvasKids.filter(Boolean));
+    VKEY = `${st.id}#insp`;
+    const insp = inspector(st.id, panes);
+    VKEY = null;
+    box.appendChild(add(h("div", { class: "step-grid" + (canvas.children.length ? "" : " single") }), canvas.children.length ? canvas : null, insp));
     box.appendChild(stepNav(st));
   }
   function stepNav(st) {
@@ -2154,39 +2183,13 @@
     const sec = $("#home");
     sec.hidden = !!(state.block || state.debug || state.view);
     $("#frontis").hidden = sec.hidden;
-    if (sec.hidden) { sec.innerHTML = ""; return; }
     sec.innerHTML = "";
-    const I = C.intro;
-    sec.appendChild(add(h("div", { class: "sec-head" }), tn("h2", {}, T("home_context")), helpBtn("intro")));
-    const grid = h("div", { class: "qgrid" });
-    for (const k of ["what", "prove", "how", "why"]) {
-      const card = add(h("article", { class: "qcard", "data-q": k }), tn("h3", {}, pick(I[`${k}_t`])), tn("p", {}, pick(I[k])));
-      if (k === "why") card.appendChild(add(h("ul", { class: "why-list" }), (pick(I.why_list) || []).map((t) => tn("li", {}, t))));
-      grid.appendChild(card);
-    }
-    sec.appendChild(grid);
-    const mp = h("div", { class: "mp" });
-    for (const [key, title] of [["rq", "rq_title"], ["h", "h_title"]]) {
-      const ol = h("ol", { class: "mp-items" });
-      for (const it of C.mp[key]) {
-        const li = add(h("li", { "data-id": it.id }), tn("b", { class: "mp-id" }, `${it.id} — ${pick(it.title)}`));
-        for (const b of pick(it.blocks) || []) {
-          if (b.p) li.appendChild(tn("p", {}, b.p));
-          else if (b.q) li.appendChild(tn("blockquote", {}, b.q));
-          else if (b.ul) li.appendChild(add(h("ul"), b.ul.map((x) => tn("li", {}, x))));
-        }
-        ol.appendChild(li);
-      }
-      const d = drawer(`mp-list`, T(title), String(C.mp[key].length), "mp", [tn("p", { class: "legend small" }, T("mp_note")), ol]);
-      d.dataset.mp = key;
-      mp.appendChild(d);
-    }
-    sec.appendChild(mp);
-    const ir = refsDrawer(XREFS.intro);
-    if (ir) sec.appendChild(ir);
-    sec.appendChild(add(h("div", { class: "click-hint", role: "note" }),
-      h("span", { class: "ch-icon", "aria-hidden": "true" }, '<svg width="22" height="22" viewBox="0 0 24 24"><path d="M9 3v10.5l-2.2-2.1a1.6 1.6 0 0 0-2.3 2.3L9.8 19c.9.9 2.1 1.4 3.4 1.4h1.6a4.8 4.8 0 0 0 4.8-4.8V10a1.5 1.5 0 0 0-3 0V9a1.5 1.5 0 0 0-3 0v-.5a1.5 1.5 0 0 0-3 0V3a1.5 1.5 0 0 0-3 0z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>'),
-      add(h("div"), tn("b", {}, T("click_title")), tn("p", {}, T("click_body")))));
+    if (sec.hidden) { if ($("#hs-modal")) closeHs(true); state.hs = null; return; }
+    // CHG-0027: the context of the study opens from four hotspots on the engraving (and the same four pills), so the
+    // flow diagram and the tabs of the elements fit on the first screen
+    hsPins();
+    sec.appendChild(hsPills());
+    if (state.hs && $("#hs-modal")) openHs(state.hs, hsReturn); // a language change redraws the open card
   }
 
   // ------------------------------------------------------------------ representations (RUN-0016, RUN-0017 and later runs in outputs/)
@@ -2195,27 +2198,443 @@
     return add(h("div", { class: "prelim", role: "note", translate: "no" }), add(h("div", { class: "prelim-head" }), tn("b", {}, T("prelim")), helpBtn("prelim")),
       tn("p", {}, T("prelim_body", (REP.authorised_blocks || []).join(", ") || "—")));
   }
-  function repCards() {
-    const it = REP.items[state.rep];
-    const row = h("div", { class: "rep-cards", translate: "no" });
-    const card = (cls, onOpen, kids, attrs = {}) => {
-      const c = h("div", { class: `card rep-card ${cls}`, role: "button", tabindex: "0", ...attrs });
-      add(c, kids);
-      c.addEventListener("click", (e) => { if (!e.target.closest("button.help")) onOpen(); });
-      c.addEventListener("keydown", (e) => { if ((e.key === "Enter" || e.key === " ") && !e.target.closest("button.help")) { e.preventDefault(); onOpen(); } });
-      return c;
+  // ------------------------------------------------------------------ elements of the study (CHG-0026)
+  // Five thematic tabs below the flow diagram: each element explained on its own terms, outside the order of execution.
+  // Every number shown comes from data.js (the run's configuration and artefacts, the representation runs) or from a
+  // visual of a pipeline step reused as it is; the texts are curated in content.toml ([ui.el_*], four languages).
+  const ELEMS = ["datos", "preprocesado", "representaciones", "modelos-ih", "metricas"];
+  const ekey = (id) => id.replace(/-/g, "_");
+  function openElem(id, scroll = true) {
+    state.elem = id; state.block = null; state.step = null; state.debug = false; state.view = null; state.route = null;
+    render();
+    if (scroll && !window.__selftest) { const p = $("#elems"); if (p && p.scrollIntoView) p.scrollIntoView({ block: "start" }); }
+  }
+  const elSec = (title, kids, help) => add(h("section", { class: "elem-sec" }), add(h("div", { class: "sec-head" }), tn("h3", {}, title), help ? helpBtn(help) : null), kids);
+  const elP = (text, cls = "") => tn("p", cls ? { class: cls } : {}, text);
+  // the label is a catalogue entry with the step title as an atom ("Ver en el pipeline: {0} →"), like the step navigation
+  const elGo = (sid) => btn(`Ver en el pipeline: ${esc(D.steps[sid].title)} →`, () => selectStep(sid, { from: "elem" }), "btn btn-small", { "data-elem-go": sid });
+  const elFacts = (rows) => add(h("div", { class: "facts" }), rows.map(([v, k]) => add(h("div", { class: "fact" }), tn("b", {}, v), tn("span", {}, k))));
+  function elVisual(sid, pickV) { // a visual of a pipeline step, rendered exactly as in the step, with a link to it
+    const st = D.steps[sid], v = stepVisuals(st).find(pickV);
+    if (!v) return null;
+    VKEY = `elem#${sid}#${v.kind}#${v.title}`;
+    const el = visualBlock(v, st);
+    VKEY = null;
+    return el ? add(h("div", { class: "elem-vis", "data-from-step": sid }), el, add(h("div", { class: "elem-go" }), elGo(sid))) : null;
+  }
+  function elemPanel() {
+    const cur = state.elem || ELEMS[0];
+    const sec = h("section", { class: "elems", id: "elems", "data-elem": cur });
+    sec.appendChild(add(h("div", { class: "sec-head" }), tn("h2", {}, T("el_title")), helpBtn("elems")));
+    const bar = h("div", { class: "elem-tabs", role: "tablist", "aria-label": T("el_title"), translate: "no" });
+    ELEMS.forEach((id, i) => {
+      const b = h("button", { type: "button", class: "elem-tab", role: "tab", id: `elem-tab-${id}`, "aria-selected": String(id === cur), "aria-controls": "elem-panel",
+        tabindex: id === cur ? "0" : "-1", "data-elem": id });
+      add(b, tn("span", { class: "et-n" }, String(i + 1)), tn("span", {}, T(`el_tab_${ekey(id)}`)));
+      b.addEventListener("click", () => openElem(id, false));
+      b.addEventListener("keydown", (e) => { // arrow keys move between tabs (WAI-ARIA tabs pattern)
+        const k = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
+        if (!k) return;
+        e.preventDefault();
+        const nx = ELEMS[(i + k + ELEMS.length) % ELEMS.length];
+        openElem(nx, false);
+        const t = $(`#elem-tab-${nx}`); if (t) t.focus();
+      });
+      bar.appendChild(b);
+    });
+    sec.appendChild(bar);
+    const panel = h("div", { class: "elem-panel", id: "elem-panel", role: "tabpanel", "aria-labelledby": `elem-tab-${cur}`, "data-elem": cur });
+    panel.appendChild(tn("p", { class: "legend small el-legend" }, T("el_legend"))); // inside the panel: the tabs stay on the first screen
+    add(panel, ELEM_BUILD[cur]());
+    const md0 = mediaFor(`elem:${cur}`);
+    if (md0.length) panel.appendChild(add(h("div", { class: "visuals elem-media" }), md0.map(mediaBlock)));
+    const rd = refsDrawer(XREFS[`elem:${cur}`]);
+    if (rd) panel.appendChild(rd);
+    sec.appendChild(panel);
+    return sec;
+  }
+  // ---- tab 3: the six representations, side by side
+  function elReps() {
+    if (!REP) return [elP(T("el_rep_none"))];
+    const grid = h("div", { class: "elem-grid rep-cat" });
+    for (const id of REP.order) {
+      const it = REP.items[id];
+      const card = h("article", { class: "elem-card" + (id === state.rep ? " current" : ""), "data-rep-id": id });
+      const host = h("div", { class: "rv-heat-host", "data-trial": it.sample ? it.sample.trials[0] : "" });
+      add(card,
+        add(h("h4", { class: "rep-card-h" }), tn("span", { class: "rep-chip", style: `--c:${repColor(id)}` }, id), tn("span", {}, repName(id))),
+        tn("p", {}, repBody(id)),
+        shapeChain(it),
+        tn("div", { class: "ec-k" }, T("el_rep_steps")),
+        tn("p", {}, it.steps.map((x) => x.step).join(" → ") + (it.standardise !== "none" ? ` → ${it.standardise}` : "")),
+        tn("div", { class: "ec-k" }, T("el_rep_meaning")),
+        tn("p", { class: "muted" }, it.meaning),
+        it.sample ? tn("div", { class: "ec-k" }, T("el_rep_sample", it.sample.trials[0])) : null,
+        it.sample ? host : null,
+        add(h("div", { class: "elem-go" }),
+          btn(esc(T("el_rep_open", id)), () => openRep(id), "btn btn-small", { "data-elem-rep": id }),
+          btn(esc(T("res_cmp")), openCmp, "btn btn-small btn-accent", { "data-open-cmp": "1" })));
+      if (it.sample) mount(host, (W) => heatmap(it.sample, 0, Math.max(240, W)));
+      grid.appendChild(card);
+    }
+    const wa = windowAnim();
+    return [elP(T("el_rep_lead", REP.order.length), "elem-lead"), wa ? elSec(T("win_title"), [wa], "win_anim") : null, grid];
+  }
+  // ---- tab 4, part B: every model of the panel, with its architecture, dimensions and hyperparameters
+  function elModels() {
+    const S0 = SH.schemas && SH.schemas.model;
+    if (!S0) return [];
+    const it = REP ? REP.items[state.rep] : null, bat = !!(REP && isBattery());
+    const S = bat ? SH.schemas[batSchema(it)] : S0;
+    const d = bat ? it.dims_out : null;
+    const sub = (id) => (S.nodes.find((n) => n.id === id) || {}).sub || "";
+    const grid = h("div", { class: "elem-grid model-cards" });
+    for (const V of S.variants) {
+      const role = bat ? V.role : "panel";
+      const card = h("article", { class: `elem-card model-card role-${role}`, "data-model": V.id, "data-role": role });
+      add(card, add(h("h4"), tn("code", {}, V.id), tn("span", { class: "muted" }, V.estimator || V.label || "")));
+      if (bat) card.appendChild(tn("div", { class: `tag ${role === "test" ? "ok" : role === "reference" ? "warn" : "off"}` }, T(`bat_role_${role}`)));
+      card.appendChild(kvTable([[T("el_m_in"), codeTxt(bat ? `(${it.fitted_on.n}, ${d}) / (${it.n_test}, ${d})` : `${sub("xtr")} / ${sub("xte")}`)],
+        [T("el_m_out"), codeTxt(role === "notrun" ? "—" : bat && role === "reference" ? T("el_m_out_ref") : T("el_m_out_proba"))]]));
+      if (V.arch) {
+        const ui = { part: null };
+        card.appendChild(archVisual(V.arch, V.id, ui, () => {}));
+      } else card.appendChild(tn("p", { class: "muted" }, T("bat_badge_notrun")));
+      const rows = (V.params && V.params.build) || [];
+      if (rows.length) {
+        const tb = h("table", { class: "hp-table" });
+        add(tb, add(h("thead"), add(h("tr"), tn("th", {}, T("el_hp_k")), tn("th", {}, T("el_hp_v")), tn("th", {}, T("el_hp_src")))));
+        add(tb, add(h("tbody"), rows.map(([k, v, src]) => add(h("tr", { class: /defecto/.test(src || "") ? "def" : "" }), tn("td", {}, k), tn("td", {}, v),
+          tn("td", {}, /defecto/.test(src || "") ? T("el_hp_default") : /semilla/.test(src || "") ? T("el_hp_seed") : /config\.json/.test(src || "") ? src : src === "panel" ? T("el_hp_panel") : String(src || ""))))));
+        card.appendChild(more(T("el_hp_title", rows.length), [add(h("div", { class: "table-wrap" }), tb), tn("p", { class: "legend small" }, bat ? T("el_hp_bat_note") : T("el_hp_note"))]));
+      }
+      grid.appendChild(card);
+    }
+    return [tn("p", { class: "legend" }, bat ? T("el_m_lead_bat", state.rep, intL(d)) : T("el_m_lead_r4", REP ? state.rep : "P01")), grid];
+  }
+  const EL = D.elements || null;
+  const elTable = (head, rows) => add(h("div", { class: "table-wrap" }), add(h("table", {}), add(h("thead"), add(h("tr"), head.map((x) => tn("th", {}, x)))),
+    add(h("tbody"), rows.map((r) => add(h("tr"), r.map((c) => (c instanceof Node ? add(h("td"), c) : tn("td", {}, String(c)))))))));
+  const elSrc = (s) => tn("p", { class: "legend small" }, T("el_src", s));
+  // ---- tab 1: the data
+  function elData() {
+    const E = EL.dataset, [L, R] = Object.keys(E.labels);
+    const groups = E.car_groups.map(([g, n]) => `${g} ${n}`).join(" · ");
+    return [
+      tn("p", { class: "elem-lead" }, T("el_data_lead", E.id, E.subject, E.task)),
+      elFacts([[intL(E.fs), T("el_f_fs")], [intL(E.n_sessions), T("el_f_days", `${E.first[0]} ${E.first[1]}`, `${E.last[0]} ${E.last[1]}`)],
+        [intL(E.recordings_with_trials), T("el_f_recs", intL(E.recordings_found))], [intL(E.n_trials), T("el_f_trials", intL(E.labels[L]), intL(E.labels[R]))],
+        [`${E.n_used} / ${E.n_electrodes}`, T("el_f_chan")], [intL(E.n_tested), T("el_f_tested", intL(E.n_never_tested))]]),
+      elSec(T("el_data_task_t"), [tn("p", {}, T("el_data_task", E.event_kind, Object.keys(E.labels).join(", "))), elVisual("b3", (v) => v.kind === "waveform")]),
+      elSec(T("el_data_chan_t"), [tn("p", {}, T("el_data_chan", E.n_used, E.n_electrodes, groups)),
+        elTable([T("el_th_chan"), T("el_th_group"), T("el_th_status"), T("el_th_reason")],
+          E.excluded.map((x) => [x.name, x.group, x.status, x.status === "bad" ? T("el_reason_bad", x.status_description) : /_Ref$/.test(x.group) ? T("el_reason_ref") : "—"])),
+        tn("p", { class: "muted" }, T("el_data_chan_dec", E.n_used)),
+        elVisual("b4", (v) => v.kind === "figure")]),
+      elSec(T("el_data_long_t"), [tn("p", {}, T("el_data_runs", E.runs_per_session.map(([k, n]) => T("el_runs_item", k, n)).join(" · "))),
+        elVisual("b1", (v) => v.kind === "hierarchy")]),
+      elSec(T("el_data_tensor_t"), [tn("p", {}, T("el_data_tensor", ...E.shape_read, ...E.shape_crop)), elVisual("b4", (v) => v.kind === "tensor")]),
+      elSrc(E.sources)];
+  }
+  // ---- tab 2: the preprocessing
+  function elPre() {
+    const P = EL.pre, E = EL.dataset, S = P.split;
+    const st = (sid, key, detail, leak) => add(h("button", { type: "button", class: "prep-st" + (leak ? " leak" : ""), "data-elem-go": sid, on: { click: () => selectStep(sid, { from: "elem" }) } }),
+      tn("b", {}, T(key)), tn("small", {}, detail));
+    const arrow = () => tn("span", { class: "prep-arrow", "aria-hidden": "true" }, "→");
+    const bp = REP ? REP.order.filter((id) => REP.items[id].steps.some((x) => x.step === "BandPass")).map((id) => {
+      const x = REP.items[id].steps.find((y) => y.step === "BandPass");
+      return `${id} (${((x.params || {}).band || []).join("–")} Hz)`;
+    }).join(", ") : "—";
+    return [
+      tn("p", { class: "elem-lead" }, T("el_pre_lead")),
+      add(h("div", { class: "prep-flow", translate: "no" }),
+        st("b4", "el_ps_window", T("el_pd_window", P.window_ms[0], P.window_ms[1], P.window_samples)), arrow(),
+        st("p1", "el_ps_car", T("el_pd_car", P.car.groups.map(([g, n]) => `${g} ${n}`).join(" · "))), arrow(),
+        st("p2", "el_ps_base", T("el_pd_base", P.baseline_ms[0], P.baseline_ms[1], P.baseline_samples)), arrow(),
+        st("p3", "el_ps_crop", T("el_pd_crop", P.crop_ms[0], P.crop_ms[1], P.crop_samples)), arrow(),
+        st("p5", "el_ps_split", T("el_pd_split", S.initial_train, S.test, S.n_blocks), true), arrow(),
+        st("p8", "el_ps_z", T("el_pd_z", P.zscore.n_fits), true)),
+      tn("p", { class: "muted" }, T("el_pre_nofilter", E.hw_filter[0], E.hw_filter[1], E.software_filters, bp)),
+      elSec(T("el_pre_wave_t"), [elVisual("p1", (v) => v.kind === "waveform")]),
+      elSec(T("el_pre_split_t"), [
+        add(h("ul", { class: "rules", translate: "no" }), tn("li", {}, T("el_pre_r1")), tn("li", {}, T("el_pre_r2", ...S.block1)),
+          tn("li", {}, T("el_pre_r3", intL(P.zscore.block1_values_per_channel), intL(P.zscore.block1_test_not_used))), tn("li", {}, T("el_pre_r4"))),
+        tn("p", { class: "legend small" }, T("el_pre_checks")),
+        add(h("ul", { class: "rules", translate: "no" }), S.checks.map((c) => tn("li", {}, c))),
+        elVisual("p5", (v) => v.kind === "hierarchy")]),
+      elSrc(P.sources)];
+  }
+  // ---- tab 4: hardness (IH) and the models
+  function elIH() {
+    const P = EL.pre, S0 = SH.schemas && SH.schemas.model, n4 = S0 ? S0.variants.length : 0;
+    const it = REP ? REP.items[state.rep] : null, Rf = it && it.reference;
+    const fam = Rf ? Object.entries(Rf.families).map(([f, ms]) => `${f} (${ms.join(", ")})`).join(" · ") : "";
+    const row = (ids, key, where, ...a) => [codeTxt(ids), T(key, ...a), T(where)];
+    const cal = P.calibration || {};
+    return [
+      tn("p", { class: "elem-lead" }, T("el_ih_lead")),
+      h("div", { class: "formula", translate: "no" }, "IH<sub><i>i</i></sub> = 1 − p̂(<i>y</i><sub><i>i</i></sub> | <i>x</i><sub><i>i</i></sub>)"),
+      tn("p", {}, T("el_ih_scale")),
+      add(h("div", { class: "elem-grid" }),
+        add(h("article", { class: "elem-card", "data-ih": "run4" }), tn("h4", {}, T("el_ih_r4_t", n4)), tn("p", {}, T("el_ih_r4", P.seeds.length)), tn("p", { class: "muted" }, T("el_ih_r4_rc")),
+          add(h("div", { class: "elem-go" }), elGo("r4"))),
+        Rf ? add(h("article", { class: "elem-card", "data-ih": "battery" }), tn("h4", {}, T("el_ih_bat_t", state.rep)),
+          tn("p", {}, T("el_ih_bat", it.inner.length, Rf.models.length, intL(Rf.n_scored), fam, intL(Rf.n_predictor_fit), intL(Rf.n_development))),
+          add(h("div", { class: "elem-go" }), elGo("r4"))) : null),
+      elSec(T("el_ih_fam_t"), [elTable([T("el_th_model"), T("el_th_proba"), T("el_th_where")], [
+        row("logistic_regression", "el_pf_lr", "el_where_both"), row("lda_shrinkage", "el_pf_lda", "el_where_both"), row("gaussian_nb", "el_pf_gnb", "el_where_both"),
+        row("knn_k20", "el_pf_knn", "el_where_both"), row("random_forest", "el_pf_rf", "el_where_both"), row("hist_gradient_boosting", "el_pf_hgb", "el_where_both"),
+        row("mlp", "el_pf_mlp", "el_where_both"), row("linear_svm_platt · svm_rbf_platt", "el_pf_svm", "el_where_r4", cal.folds)])]),
+      tn("p", { class: "muted" }, T("el_ih_lit")),
+      elSec(T("el_models_t"), elModels())];
+  }
+  // ---- tab 5: the metrics
+  function elMetrics() {
+    const P = EL.pre, E = EL.dataset, [L, R] = Object.keys(E.labels);
+    const it = REP ? REP.items[REP.order[0]] : null, cuts = it && it.metrics && it.metrics.curve ? it.metrics.curve.length : 0;
+    const tag = (cls, key) => tn("span", { class: `tag ${cls}` }, T(key));
+    const card = (id, nameKey, formula, range, textKey, args, tags, go) => add(h("article", { class: "elem-card metric-card", "data-metric": id }),
+      tn("h4", {}, T(nameKey)), formula ? h("div", { class: "formula", translate: "no" }, formula) : null,
+      range ? add(h("p", { class: "mc-range" }), tn("b", {}, `${T("el_k_range")}: `), tn("span", {}, range)) : null,
+      tn("div", { class: "ec-k" }, T("el_k_what")), tn("p", {}, T(textKey, ...args)),
+      tn("div", { class: "ec-k" }, T("el_k_where")), add(h("div", { class: "computed" }), tags),
+      go ? add(h("div", { class: "elem-go" }), go) : null);
+    const r4 = () => tn("span", { class: "tag ok" }, "RUN-0004"), bat = () => tag("warn", "el_c_bat");
+    const I = (x) => `<i>${x}</i>`;
+    return [
+      tn("p", { class: "elem-lead" }, T("el_met_lead")),
+      add(h("div", { class: "elem-grid" }),
+        card("accuracy", "el_mc_acc_n", `Acc = (1/${I("N")}) Σ<sub>${I("i")}</sub> 1[${I("ŷ")}<sub>${I("i")}</sub> = ${I("y")}<sub>${I("i")}</sub>]`, "[0, 1]", "el_mc_acc", [], [r4(), bat()], elGo("v3")),
+        card("balanced_accuracy", "el_mc_bacc_n", "BA = ½ (TP<sub>L</sub>/P<sub>L</sub> + TP<sub>R</sub>/P<sub>R</sub>)", "[0, 1]", "el_mc_bacc", [intL(E.labels[L]), intL(E.labels[R])], [r4()], elGo("v3")),
+        card("others", "el_mc_other_n", null, null, "el_mc_other", [], [r4()], elGo("r2")),
+        card("accuracy_coverage", "el_mc_ac_n", `cov(${I("c")}) = |${I("A")}<sub>${I("c")}</sub>| / ${I("N")}<br>Acc(${I("c")}) = (1/|${I("A")}<sub>${I("c")}</sub>|) Σ<sub>${I("i")} ∈ ${I("A")}<sub>${I("c")}</sub></sub> 1[${I("ŷ")}<sub>${I("i")}</sub> = ${I("y")}<sub>${I("i")}</sub>]`,
+          "[0, 1] × [0, 1]", "el_mc_ac", [cuts], [bat()], REP ? btn(esc(T("res_cmp")), openCmp, "btn btn-small btn-accent", { "data-open-cmp": "1" }) : null),
+        card("risk_coverage", "el_mc_rc_n", `risk(${I("c")}) = 1 − Acc(${I("c")}) · AURC = ∫ risk d(cov)`, "[0, 1]", "el_mc_rc", [P.reporting_coverages.join(", ")], [r4()], elGo("r4")),
+        card("error_auroc", "el_mc_ea_n", `AUROC = P(${I("ĥ")}<sub>${I("i")}</sub> &gt; ${I("ĥ")}<sub>${I("j")}</sub> | ${I("i")} ∈ E, ${I("j")} ∈ C)`, "[0, 1]", "el_mc_ea", [], [tag("warn", "el_c_batev")], null),
+        card("platt", "el_mc_platt_n", `p̂ = σ(−(${I("a")}·${I("f")}(${I("x")}) + ${I("b")}))`, null, "el_mc_platt", [(P.calibration || {}).folds], [tag("off", "el_c_notmetric"), tag("ok", "el_c_svm")], elGo("t6")),
+        card("aggregation", "el_mc_agg_n", `μ ± σ, σ = √(Σ<sub>${I("s")}</sub>(${I("m")}<sub>${I("s")}</sub> − μ)² / (${I("n")} − 1))`, null, "el_mc_agg", [P.split.n_blocks, P.seeds.length], [r4(), bat()], elGo("r2")))];
+  }
+  const ELEM_BUILD = { datos: elData, preprocesado: elPre, representaciones: elReps, "modelos-ih": elIH, metricas: elMetrics };
+  // ================================================================== CHG-0027: hotspots, animations, media, inspector
+  const REDUCED = (() => { try { return matchMedia("(prefers-reduced-motion: reduce)").matches; } catch (e) { return false; } })();
+  // ---- the four hotspots of the frontispiece: a pin on the engraving and a pill below it open the same card
+  const HS = ["what", "prove", "how", "why"];
+  const HS_TAB = { what: "datos", prove: "modelos-ih", how: "preprocesado", why: "metricas" };
+  function hsPins() {
+    const fr = $("#frontis"), P = D.plate;
+    $$(".hs-pin", fr).forEach((x) => x.remove());
+    if (!P || !P.hotspots) return;
+    for (const k of HS) {
+      const [x, y] = P.hotspots[k];
+      const b = h("button", { type: "button", class: "hs-pin", "data-hs": k, style: `left:${x}%;top:${y}%`, "aria-haspopup": "dialog", "aria-label": pick(C.intro[`${k}_t`]), translate: "no" });
+      add(b, h("span", { class: "hs-dot", "aria-hidden": "true" }), tn("span", { class: "hs-label" }, T(`hs_${k}`)));
+      b.addEventListener("click", () => openHs(k, b));
+      fr.appendChild(b);
+    }
+  }
+  function hsPills() {
+    return add(h("div", { class: "hs-pills", role: "group", "aria-label": T("hs_pills"), translate: "no" }),
+      HS.map((k, i) => add(h("button", { type: "button", class: "hs-pill", "data-hs": k, "aria-haspopup": "dialog", on: { click: (e) => openHs(k, e.currentTarget) } }),
+        tn("span", { class: "hs-n" }, String(i + 1)), tn("span", {}, pick(C.intro[`${k}_t`])))));
+  }
+  let hsReturn = null;
+  function hsCard(k) {
+    const I = C.intro, kids = [tn("h2", { id: "hs-title" }, pick(I[`${k}_t`])), tn("p", { class: "hs-body" }, pick(I[k]))];
+    if (k === "why") kids.push(add(h("ul", { class: "why-list" }), (pick(I.why_list) || []).map((t) => tn("li", {}, t))));
+    if (k === "prove") {
+      for (const [key, title] of [["rq", "rq_title"], ["h", "h_title"]]) {
+        const ol = h("ol", { class: "mp-items" });
+        for (const it of C.mp[key]) {
+          const li = add(h("li", { "data-id": it.id }), tn("b", { class: "mp-id" }, `${it.id} — ${pick(it.title)}`));
+          for (const b of pick(it.blocks) || []) {
+            if (b.p) li.appendChild(tn("p", {}, b.p));
+            else if (b.q) li.appendChild(tn("blockquote", {}, b.q));
+            else if (b.ul) li.appendChild(add(h("ul"), b.ul.map((x) => tn("li", {}, x))));
+          }
+          ol.appendChild(li);
+        }
+        const d = drawer("mp-list", T(title), String(C.mp[key].length), "mp", [tn("p", { class: "legend small" }, T("mp_note")), ol]);
+        d.dataset.mp = key;
+        kids.push(d);
+      }
+    }
+    if (D.elements) kids.push(add(h("div", { class: "elem-go" }), btn(esc(T("hs_tab", T(`el_tab_${ekey(HS_TAB[k])}`))), () => { closeHs(); openElem(HS_TAB[k]); }, "btn btn-small btn-accent", { "data-hs-tab": HS_TAB[k] })));
+    const rd = refsDrawer(XREFS[`hs:${k}`]);
+    if (rd) kids.push(rd);
+    return kids;
+  }
+  function openHs(k, from) {
+    closeHs(true);
+    state.hs = k;
+    hsReturn = from || null;
+    const bd = h("div", { class: "hs-backdrop", id: "hs-modal" });
+    const card = h("div", { class: "hs-card", role: "dialog", "aria-modal": "true", "aria-labelledby": "hs-title", "data-hs": k, translate: "no" });
+    const close = h("button", { type: "button", class: "btn btn-icon hs-close", "aria-label": T("hs_close"), on: { click: () => closeHs() } }, "✕");
+    add(card, close, hsCard(k));
+    bd.appendChild(card);
+    bd.addEventListener("click", (e) => { if (e.target === bd) closeHs(); });
+    bd.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeHs(); } // not the page's Escape (it redraws the home page)
+      if (e.key === "Tab") { // keep the focus inside the card
+        const f = $$("button, summary, a[href]", card).filter((x) => x.offsetParent !== null);
+        if (!f.length) return;
+        if (e.shiftKey && document.activeElement === f[0]) { e.preventDefault(); f[f.length - 1].focus(); }
+        else if (!e.shiftKey && document.activeElement === f[f.length - 1]) { e.preventDefault(); f[0].focus(); }
+      }
+    });
+    document.body.appendChild(bd);
+    $$(`[data-hs="${k}"].hs-pin, [data-hs="${k}"].hs-pill`).forEach((x) => x.setAttribute("aria-expanded", "true"));
+    close.focus();
+    writeHash();
+  }
+  function closeHs(silent) {
+    const m = $("#hs-modal");
+    if (m) m.remove();
+    $$(".hs-pin, .hs-pill").forEach((x) => x.setAttribute("aria-expanded", "false"));
+    if (state.hs && !silent) { state.hs = null; writeHash(); if (hsReturn && hsReturn.isConnected) hsReturn.focus(); }
+    if (!silent) hsReturn = null;
+  }
+
+  // ---- sliding windows: P17's 50 ms window every 25 ms against P12's single window and P06's bands, on a real trial
+  function windowAnim() {
+    if (!REP) return null;
+    const P01 = REP.items[REP.order[0]], S = P01 && P01.sample;
+    const find = (id, step) => REP.items[id] && (REP.items[id].steps.find((x) => x.step === step) || {}).params;
+    const w17 = find("P17", "DynamicModeFeatures"), w12 = find("P12", "DynamicModeFeatures"), b06 = find("P06", "BandPower");
+    if (!S || S.kind !== "timeseries" || !w17 || !w12 || !b06) return null;
+    const n = P01.dims_in[1], win = w17.window_samples, step = w17.step_samples, nWin = Math.floor((n - win) / step) + 1;
+    const sig = S.values[0][0], t0 = S.cols[0], dt = S.cols[1] - S.cols[0];
+    const box = h("div", { class: "win-anim", translate: "no", "data-n-windows": String(nWin), "data-window": "0" });
+    const ui = keepUi({ k: 0, playing: !REDUCED && !window.__selftest });
+    const info = tn("div", { class: "win-info" }, "");
+    const host = h("div", { class: "chart-host" });
+    const play = h("button", { type: "button", class: "btn btn-small", "data-win": "play" });
+    const next = h("button", { type: "button", class: "btn btn-small", "data-win": "next" }, "→");
+    next.setAttribute("aria-label", T("win_next"));
+    let timer = null, rect = null, lab = null, Wd = 600;
+    const lx = 92, rx = 12, x = (ms) => lx + ((ms - t0) / (n)) * (Wd - lx - rx); // ms on [t0, t0 + n)
+    const paint = () => {
+      const a = t0 + ui.k * step;
+      box.dataset.window = String(ui.k);
+      info.textContent = T("win_info", ui.k + 1, nWin, a, a + win, win, step);
+      if (rect) { rect.setAttribute("x", x(a)); rect.setAttribute("width", Math.max(2, x(a + win) - x(a))); }
+      if (lab) { lab.setAttribute("x", x(a) + 2); }
+      play.textContent = ui.playing ? T("win_pause") : T("win_play");
     };
-    row.appendChild(card("rc-rep", () => openRep(state.rep), [
-      add(h("div", { class: "rc-head" }), tn("span", { class: "rep-chip", style: `--c:${repColor(state.rep)}` }, state.rep), tn("b", {}, repName(state.rep)), helpBtn("rep_selector")),
-      tn("p", {}, repBody(state.rep)),
-      tn("div", { class: "rc-meta" }, T("rep_card_meta", `${it.dims_in[0]} × ${it.dims_in[1]}`, intL(it.dims_out), statusTxt(it))),
-      tn("div", { class: "rc-go" }, `${T("rep_card_click")} →`)], { "data-rep-id": state.rep }));
-    row.appendChild(card("rc-cmp", openCmp, [
-      add(h("div", { class: "rc-head" }), tn("b", {}, T("cmp_card_title")), helpBtn("cmp")),
-      tn("p", {}, T("cmp_card_body", REP.order.length)),
-      add(h("div", { class: "rc-chips" }), REP.order.map((id) => tn("span", { class: "rep-chip", style: `--c:${repColor(id)}` }, id))),
-      tn("div", { class: "rc-go" }, `${T("open")} →`)], { "data-open-cmp": "1" }));
-    return row;
+    const tick = () => { if (!box.isConnected) { clearInterval(timer); timer = null; return; } ui.k = (ui.k + 1) % nWin; paint(); };
+    const run = () => { clearInterval(timer); timer = ui.playing ? setInterval(tick, 450) : null; paint(); };
+    play.addEventListener("click", () => { ui.playing = !ui.playing; run(); });
+    next.addEventListener("click", () => { ui.playing = false; ui.k = (ui.k + 1) % nWin; run(); });
+    const draw = (W) => {
+      Wd = Math.max(300, W);
+      const rowH = 46, H = rowH * 3 + 26;
+      const svg = s("svg", { width: Wd, height: H, viewBox: `0 0 ${Wd} ${H}`, class: "svg-chart win-svg", role: "img", "aria-label": T("win_title") });
+      const mx = Math.max(...sig.map(Math.abs)) || 1;
+      const line = (y0) => s("polyline", { points: sig.map((v, i) => `${x(t0 + i * dt).toFixed(1)},${(y0 + rowH / 2 - (v / mx) * (rowH / 2 - 6)).toFixed(1)}`).join(" "), class: "win-sig" });
+      [["P17", 0], ["P12", 1], ["P06", 2]].forEach(([id, r]) => {
+        const y0 = 6 + r * rowH;
+        svg.appendChild(s("rect", { x: lx, y: y0, width: Wd - lx - rx, height: rowH - 6, class: "win-plot" }));
+        svg.appendChild(s("text", { x: 0, y: y0 + rowH / 2 + 4, class: "win-row" }, `${id}`));
+        if (id === "P17") {
+          rect = s("rect", { x: x(t0), y: y0, width: 10, height: rowH - 6, class: "win-box moving", style: `--c:${repColor(id)}` });
+          svg.appendChild(rect);
+          lab = s("text", { x: x(t0) + 2, y: y0 + 11, class: "win-lab" }, `${win} ms`);
+        } else if (id === "P12") {
+          svg.appendChild(s("rect", { x: x(t0), y: y0, width: x(t0 + w12.window_samples) - x(t0), height: rowH - 6, class: "win-box", style: `--c:${repColor(id)}` }));
+          svg.appendChild(s("text", { x: x(t0) + 4, y: y0 + 11, class: "win-lab" }, `${w12.window_samples} ms · 1 DMD`));
+        } else {
+          const hann = sig.map((_, i) => 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / (sig.length - 1)));
+          svg.appendChild(s("rect", { x: x(t0), y: y0, width: x(t0 + n) - x(t0), height: rowH - 6, class: "win-box", style: `--c:${repColor(id)}` }));
+          svg.appendChild(s("polyline", { points: hann.map((v, i) => `${x(t0 + i * dt).toFixed(1)},${(y0 + rowH - 8 - v * (rowH - 16)).toFixed(1)}`).join(" "), class: "win-hann" }));
+          svg.appendChild(s("text", { x: x(t0) + 4, y: y0 + 11, class: "win-lab" }, `Hann · ${b06.bands.map((b) => b.join("–")).join(" · ")} Hz`));
+        }
+        svg.appendChild(line(y0 - 3));
+        if (id === "P17") svg.appendChild(lab);
+      });
+      for (const ms of [t0, t0 + n / 2, t0 + n]) svg.appendChild(s("text", { x: x(ms), y: H - 6, class: "tick", "text-anchor": "middle" }, `${ms} ms`));
+      paint();
+      return svg;
+    };
+    mount(host, draw);
+    add(box, add(h("div", { class: "win-ctl" }), play, next, info), host,
+      tn("p", { class: "chart-caption" }, T("win_caption", S.rows[0], S.trials[0], dt, nWin, w12.window_samples, b06.bands.length)));
+    if (!window.__selftest) requestAnimationFrame(run); else paint();
+    box.__step = () => { ui.k = (ui.k + 1) % nWin; paint(); };
+    return box;
+  }
+
+  // ---- media of a step or a tab (content.toml [[media]])
+  const mediaFor = (target) => (D.media || []).filter((m) => m.targets.includes(target));
+  function mediaBlock(m) {
+    const fig = h("figure", { class: "media", "data-kind": "media", "data-media": m.id, translate: "no" });
+    if (m.kind === "video") fig.appendChild(h("video", { src: m.src, autoplay: "", loop: "", muted: "", playsinline: "", preload: "metadata", "aria-label": pick(m.caption) }));
+    else fig.appendChild(h("img", { src: m.src_dark && isDark() ? m.src_dark : m.src, "data-light": m.src, "data-dark": m.src_dark || null, alt: pick(m.caption), loading: "lazy", decoding: "async" }));
+    const v = $("video", fig);
+    if (v) { v.muted = true; if (REDUCED) { v.removeAttribute("autoplay"); v.controls = true; } }
+    fig.appendChild(tn("figcaption", { class: "chart-caption" }, pick(m.caption)));
+    return fig;
+  }
+
+  // ---- "simulate one trial" in a model's architecture: the stored prediction of the first sample test trial travels
+  // through the parts of the drawing, ending in its class probabilities and, as an illustration, 1 − p̂(true class)
+  function simButton(A, box) {
+    const ex = ((A.parts.find((p) => p.id === "out") || {}).data || {}).example;
+    const S = REP && REP.items[REP.order[0]] && REP.items[REP.order[0]].sample;
+    if (!ex || !ex.p) return null;
+    // the true class of that trial: same trial number and, when the example names it, the same session (day295)
+    const ti = S ? S.trials.findIndex((t, i) => t.endsWith(ex.trial) && (!ex.recording || ex.recording.includes(`ses-${S.sessions[i]}_`))) : -1;
+    const truth = ti >= 0 ? S.labels[ti] : null;
+    const parts = A.parts.filter((p) => p.id !== "hp");
+    const cap = tn("div", { class: "sim-cap", "aria-live": "polite" }, "");
+    const b = h("button", { type: "button", class: "btn btn-small btn-accent sim-btn" }, `▶ ${esc(T("sim_btn"))}`);
+    let timer = null;
+    const show = (i) => {
+      $$(".apart", box).forEach((g) => g.classList.toggle("sim", i < parts.length && g.dataset.part === parts[i].id));
+      if (i < parts.length) { cap.textContent = T("sim_step", i + 1, parts.length, parts[i].label || parts[i].id, parts[i].sub || ""); box.dataset.sim = String(i); return; }
+      const fmt3 = (v) => Number(v).toFixed(3);
+      const k = truth ? ex.classes.indexOf(truth) : -1;
+      cap.textContent = T("sim_final", ex.trial, ex.classes.map((c, j) => `p̂(${c}) = ${fmt3(ex.p[j])}`).join(" · "), ex.predicted) +
+        (k >= 0 ? ` ${T("sim_ih", truth, fmt3(1 - ex.p[k]))}` : "");
+      box.dataset.sim = "done";
+    };
+    b.addEventListener("click", () => {
+      clearInterval(timer);
+      if (window.__selftest || REDUCED) { show(parts.length); return; }
+      let i = 0; show(0);
+      timer = setInterval(() => { i += 1; show(i); if (i >= parts.length) clearInterval(timer); }, 850);
+    });
+    return add(h("div", { class: "sim", translate: "no" }), b, cap);
+  }
+
+  // ---- a step in two columns: the visual canvas on the left, a compact inspector with tabs on the right
+  const INSP = ["sum", "data", "code", "refs", "audit", "r4"];
+  function inspector(sid, panes) {
+    const ui = keepUi({ tab: "sum" });
+    const tabs = INSP.filter((k) => panes[k] && panes[k].length);
+    if (!tabs.includes(ui.tab)) ui.tab = tabs[0];
+    const bar = h("div", { class: "insp-tabs", role: "tablist", "aria-label": T("insp_label"), translate: "no" });
+    const box = add(h("div", { class: "inspector", "data-tab": ui.tab }), bar);
+    const pans = {};
+    const sel = (k) => {
+      ui.tab = k; box.dataset.tab = k;
+      tabs.forEach((x) => { const t = $(`#insp-${sid}-${x}`, box); t.setAttribute("aria-selected", String(x === k)); t.tabIndex = x === k ? 0 : -1; pans[x].hidden = x !== k; });
+    };
+    tabs.forEach((k, i) => {
+      const n = k === "refs" ? $$(".ref-card", panes[k][0]).length : null;
+      const t = h("button", { type: "button", role: "tab", class: "insp-tab", id: `insp-${sid}-${k}`, "data-tab": k, "aria-controls": `insp-${sid}-${k}-p` });
+      t.textContent = n ? T(`insp_${k}_n`, n) : T(`insp_${k}`);
+      t.addEventListener("click", () => sel(k));
+      t.addEventListener("keydown", (e) => { const d = { ArrowRight: 1, ArrowLeft: -1 }[e.key]; if (!d) return; e.preventDefault(); const nx = tabs[(i + d + tabs.length) % tabs.length]; sel(nx); $(`#insp-${sid}-${nx}`, box).focus(); });
+      bar.appendChild(t);
+      const p = add(h("div", { class: "insp-panel", role: "tabpanel", id: `insp-${sid}-${k}-p`, "aria-labelledby": `insp-${sid}-${k}`, "data-tab": k }), panes[k]);
+      pans[k] = p;
+      box.appendChild(p);
+    });
+    // the drawers live open inside their tab (their summary becomes the tab)
+    $$("details.drawer", box).forEach((d) => { if (d.parentElement && d.parentElement.classList.contains("insp-panel")) { d.open = true; d.classList.add("in-tab"); } });
+    sel(ui.tab);
+    return box;
   }
   function rvSection(title, helpKey, kids) { // inside the pipeline the sections are not numbered (the numbers belonged to the old separate view)
     return add(h("section", { class: "rv-sec" }), add(h("div", { class: "sec-head" }), tn("h3", {}, String(title).replace(/^\s*\d+\s*·\s*/, "")), helpBtn(helpKey)), kids);
@@ -2678,6 +3097,7 @@
     if (!isBattery()) box.appendChild(add(h("div", { class: "bat-tag", role: "note", translate: "no" }), tn("span", {}, T("p10_p01_note")), goStep("t3", T("p10_go_t3"))));
     box.appendChild(rvSection(T("sec_input"), "rep_input", [tn("p", {}, T("input_body", it.dims_in[0], it.dims_in[1], intL(it.fitted_on.n), intL(it.n_test)))]));
     box.appendChild(rvSection(T("sec_steps"), "rep_steps", stepsList(it)));
+    { const wa = windowAnim(); if (wa) box.appendChild(rvSection(T("win_title"), "win_anim", [wa])); }
     box.appendChild(rvSection(T("sec_shapes"), "rep_shapes", [shapeChain(it)]));
     box.appendChild(rvSection(T("sec_sample", S ? S.trials.length : 0), "rep_sample", [sampleBlock(it)]));
     box.appendChild(drawer("code-drawer", T("code_title"), T("bat_code_hint", (it.code_items || []).length), "code", (it.code_items || []).map((c) => codeBlock(c, c.label)), '<span class="dr-icon" aria-hidden="true">{ }</span>'));
@@ -2701,7 +3121,10 @@
     withHelp(wrap, "rep_selector");
   }
   function renderHeader() {
-    $("#subtitle").textContent = T("subtitle", META.run_id, META.anonymous ? T("build_anon") : T("build_local"));
+    // the study title of the Master Plan (CHG-0026); "Pipeline v2 · EXP-0002" and the run go to the secondary line
+    $("#title").textContent = T("app_title");
+    $("#subtitle").textContent = T("subtitle", META.run_id, META.anonymous ? T("build_anon") : T("build_local"), META.title);
+    $("#subtitle").title = $("#subtitle").textContent; // one line in the compact header (CHG-0027); the full text on hover
   }
 
   // ------------------------------------------------------------------ debug (local build only)
@@ -2814,12 +3237,12 @@
     renderDebug();
     writeHash();
   }
-  function overview() { state.block = null; state.step = null; state.debug = false; state.view = null; render(); window.scrollTo(0, 0); }
-  function openBlock(id) { state.block = id; state.step = null; state.debug = false; state.view = null; render(); }
+  function overview() { state.block = null; state.step = null; state.debug = false; state.view = null; state.elem = null; render(); window.scrollTo(0, 0); }
+  function openBlock(id) { state.block = id; state.step = null; state.debug = false; state.view = null; state.elem = null; render(); }
   function openRep(id) { state.rep = id; state.route = null; selectStep(BAT_STEP); window.scrollTo(0, 0); }
-  function openCmp() { state.view = "cmp"; state.block = null; state.step = null; state.debug = false; state.route = null; render(); window.scrollTo(0, 0); }
+  function openCmp() { state.view = "cmp"; state.block = null; state.step = null; state.debug = false; state.route = null; state.elem = null; render(); window.scrollTo(0, 0); }
   function selectStep(id, opts = {}) {
-    state.step = id; state.block = D.steps[id].block; state.debug = false; state.view = null;
+    state.step = id; state.block = D.steps[id].block; state.debug = false; state.view = null; state.elem = null;
     if (state.route && opts.from !== "route") {
       const r = D.routes.find((x) => x.id === state.route);
       const k = r.steps.indexOf(id);
@@ -2846,6 +3269,8 @@
     if (state.block) p.set("b", state.block);
     if (state.step) p.set("s", state.step);
     if (state.route) { p.set("r", state.route); p.set("i", String(state.ri + 1)); }
+    if (state.elem && !state.block && !state.step && !state.view && !state.debug) p.set("elem", state.elem);
+    if (state.hs && !state.block && !state.step && !state.view && !state.debug) p.set("hs", state.hs);
     p.set("lang", LANG);
     const hash = p.toString();
     writeHash.last = hash; // what the address bar should show (browsers throttle replaceState under heavy use)
@@ -2863,6 +3288,8 @@
     const r = D.routes.find((x) => x.id === p.get("r"));
     state.route = r ? r.id : null;
     state.ri = r ? Math.max(0, Math.min(r.steps.length - 1, (parseInt(p.get("i"), 10) || 1) - 1)) : 0;
+    state.elem = ELEMS.includes(p.get("elem")) && !state.block && !state.step && !state.view ? p.get("elem") : null;
+    state.hs = HS.includes(p.get("hs")) && !state.block && !state.step && !state.view ? p.get("hs") : null;
     if (LOCALE[p.get("lang")] && p.get("lang") !== LANG) setLang(p.get("lang"), false);
   }
 
@@ -2911,7 +3338,6 @@
 
   // ------------------------------------------------------------------ wiring
   document.title = TITLE_ES;
-  $("#title").textContent = META.title;
   if (REP) $("#rep-select").addEventListener("change", (e) => { state.rep = e.target.value; render(); });
   $("#foot").innerHTML = `Generado por <code>build_viewer_data.py</code> el ${esc(META.built)}: ${META.n_refs} fragmentos de código localizados por ancla dentro de su función, ` +
     `${META.n_checks} comprobaciones recalculadas desde los artefactos del run y un SHA-256 por archivo del pipeline. Las micro-trazas muestran valores reales de ${META.samples && META.samples.train_trials ? META.samples.train_trials.length : 0} ensayos de muestra; el resto son agregados.`;
@@ -2935,14 +3361,19 @@
     if (state.route && e.key === "ArrowRight") routeGo(state.ri + 1);
     if (state.route && e.key === "ArrowLeft") routeGo(state.ri - 1);
   });
+  const headH = () => document.documentElement.style.setProperty("--head-h", `${Math.ceil($(".top").getBoundingClientRect().height)}px`);
+  try { new ResizeObserver(headH).observe($(".top")); } catch (e) { /* old browsers */ }
+  headH();
   let rz;
   window.addEventListener("resize", () => { clearTimeout(rz); rz = setTimeout(() => mounted.forEach((m) => { if (m.host.isConnected) { m.host.innerHTML = ""; m.host.appendChild(m.draw(Math.max(280, m.host.clientWidth))); } }), 120); });
-  window.addEventListener("hashchange", () => { readHash(); render(); });
+  window.addEventListener("hashchange", () => { readHash(); render(); if (state.hs && !$("#hs-modal")) openHs(state.hs); });
   if (i18nObs) i18nObs.observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: T_ATTRS });
   readHash();
   setLang(/[?&]selftest\b/.test(location.search) ? "es" : LANG0, false);
   render();
   i18nFlush();
+  if (state.hs && !/[?&]selftest\b/.test(location.search)) openHs(state.hs);
+  if (state.elem && !/[?&]selftest\b/.test(location.search)) requestAnimationFrame(() => { const p = $("#elems"); if (p && p.scrollIntoView) p.scrollIntoView({ block: "start" }); });
 
   // ------------------------------------------------------------------ self-test (?selftest): expectations derived from the data
   if (/[?&]selftest\b/.test(location.search)) {
@@ -2995,10 +3426,130 @@
         need("--accent-text", ["--accent"], 4.5); need("--good", ["--surface", "--good-soft"], 4.5); need("--bad", ["--surface", "--bad-soft"], 4.5); need("--warn", ["--surface", "--surface-2"], 4.5);
         ["kw", "str", "com", "num", "fn", "def", "dec", "sec", "key"].forEach((k) => need(`--tk-${k}`, ["--code-bg"], 4.5));
         ["--series-1", "--series-2", "--series-3", "--rep-1", "--rep-2", "--rep-3", "--rep-4", "--rep-5", "--rep-6", "--cls-left", "--cls-right"].forEach((v) => need(v, ["--surface"], 3));
+        // CHG-0026: the rendered representation chips (stain background, light or ink text) reach 4.5:1
+        const rgbOf = (s) => { const m = /rgba?\(([\d.]+),\s*([\d.]+),\s*([\d.]+)/.exec(s) || /color\(srgb ([\d.]+) ([\d.]+) ([\d.]+)/.exec(s); if (!m) return null; const k = s.startsWith("color(") ? 255 : 1; return [1, 2, 3].map((i) => +m[i] * k); };
+        const lumRgb = (c) => c.map((v) => v / 255).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)).reduce((a, v, i) => a + v * [0.2126, 0.7152, 0.0722][i], 0);
+        for (let i = 1; i <= 6; i++) {
+          const chip = document.body.appendChild(h("span", { class: "rep-chip", style: `--c:var(--rep-${i})` }, "P00"));
+          const cs = getComputedStyle(chip), bg = rgbOf(cs.backgroundColor), fg = rgbOf(cs.color);
+          const r = bg && fg ? (Math.max(lumRgb(bg), lumRgb(fg)) + 0.05) / (Math.min(lumRgb(bg), lumRgb(fg)) + 0.05) : 0;
+          expect(r >= 4.5, `${t} theme: representation chip ${i} contrast ${r.toFixed(2)} (< 4.5; ${cs.color} on ${cs.backgroundColor})`);
+          chip.remove();
+        }
       }
       applyTheme(theme);
       expect($$("#map .flow-arrow").every((pth) => /[QC]/.test(pth.getAttribute("d"))), "overview: arrows drawn as pen strokes");
     }
+    // CHG-0026: the study title of the Master Plan, and the five tabs of the elements of the study
+    expect($("#title").textContent === T("app_title") && $("#subtitle").textContent.includes(META.title) && $("#subtitle").textContent.includes(META.run_id), "header: study title, then pipeline and run on the second line");
+    if (D.elements) {
+      const E = D.elements.dataset, P = D.elements.pre;
+      expect($$("#elems .elem-tab").length === ELEMS.length && $("#elems").dataset.elem === ELEMS[0] && !writeHash.last.includes("elem="), "elements: five tabs, the first one open, no elem= in the address by default");
+      for (const id of ELEMS) {
+        click($(`#elems .elem-tab[data-elem="${id}"]`), `elements tab ${id}`); flush();
+        const pan = $("#elem-panel");
+        expect(state.elem === id && pan && pan.dataset.elem === id && writeHash.last.includes(`elem=${id}`) && $(`#elem-tab-${id}`).getAttribute("aria-selected") === "true", `elements ${id}: open, selected and in the address`);
+        const refs = XREFS[`elem:${id}`] || [];
+        expect(refs.length > 0 && $$(".refs-drawer .ref-card", pan).length === refs.length && $(".refs-drawer .dr-title", pan).textContent === T("biblio_title_n", refs.length), `elements ${id}: references drawer with ${refs.length} quotes`);
+        for (const g of $$(".elem-go .btn[data-elem-go]", pan)) expect(!!D.steps[g.dataset.elemGo], `elements ${id}: link to an unknown step ${g.dataset.elemGo}`);
+        for (const v of $$(".elem-vis", pan)) expect(!!v.firstElementChild && !!D.steps[v.dataset.fromStep], `elements ${id}: reused visual of ${v.dataset.fromStep}`);
+        if (id === "datos") {
+          expect($$(".fact", pan).length === 6 && $(".fact b", pan).textContent === intL(E.fs) && $$(".elem-sec tbody tr", pan).length >= E.excluded.length, "elements datos: facts and excluded channels");
+          expect(E.n_used + E.excluded.length === E.n_electrodes && Object.values(E.labels).reduce((a, b) => a + b, 0) === E.n_trials && E.n_tested + E.n_never_tested === E.n_trials, "elements datos: channels and trials add up");
+          expect(["b3", "b4", "b1"].every((s) => $(`.elem-vis[data-from-step="${s}"]`, pan)) && !!$('.elem-vis[data-from-step="b4"] img', pan), "elements datos: task, electrodes figure, BIDS tree and tensor reused");
+        }
+        if (id === "preprocesado") {
+          const sts = $$(".prep-st", pan);
+          expect(sts.length === 6 && sts.map((b) => b.dataset.elemGo).join() === "b4,p1,p2,p3,p5,p8" && $$(".prep-st.leak", pan).length === 2, "elements preprocesado: six steps in order, two that learn or split");
+          expect(P.window_ms[1] - P.window_ms[0] === P.window_samples && P.crop_ms[1] - P.crop_ms[0] === P.crop_samples && P.baseline_ms[1] - P.baseline_ms[0] === P.baseline_samples && P.zscore.fit_on === "train" && P.zscore.n_fits === P.split.n_blocks, "elements preprocesado: intervals, samples and one z-score fit per block on training");
+          sts[1].dispatchEvent(new MouseEvent("click", { bubbles: true })); flush();
+          expect(state.step === "p1" && !state.elem, "elements preprocesado: a step opens it in the pipeline"); overview(); flush(); openElem(id, false); flush();
+        }
+        if (id === "representaciones" && REP) {
+          const cards = $$(".rep-cat .elem-card", $("#elem-panel"));
+          expect(cards.length === REP.order.length && cards.every((c, i) => c.dataset.repId === REP.order[i] && $(".shape-chain", c).dataset.dims === String(REP.items[REP.order[i]].dims_out)), "elements representaciones: one card per representation with its output dimension");
+          expect(cards.every((c) => { const it = REP.items[c.dataset.repId]; return !it.sample || $$("svg.rv-heat .cell", c).length === it.sample.rows.length * it.sample.cols.length; }), "elements representaciones: the first sample trial of each one");
+        }
+        if (id === "modelos-ih") {
+          expect(!!$(".formula", pan) && !!$('.elem-card[data-ih="run4"]', pan) && (!REP || !!$('.elem-card[data-ih="battery"]', pan)), "elements modelos-ih: the definition, RUN-0004 and the battery");
+          for (const rid of REP ? REP.order : [null]) {
+            if (rid) { state.rep = rid; openElem(id, false); flush(); }
+            const pn = $("#elem-panel"), bat = !!(REP && isBattery()), S = bat ? SH.schemas[batSchema(REP.items[rid])] : SH.schemas.model;
+            const mc = $$(".model-card", pn);
+            expect(mc.length === S.variants.length && mc.every((c, i) => c.dataset.model === S.variants[i].id && (c.dataset.role === "notrun" ? !$(".arch", c) : !!$(".arch", c))), `elements modelos-ih ${rid || ""}: one card per model, architecture unless not run`);
+            if (bat) expect(mc.filter((c) => c.dataset.role === "test").length === 1 && mc.filter((c) => c.dataset.role === "reference").length === 6 && $$(".model-card .kv-table code", pn).some((c) => c.textContent.includes(`, ${REP.items[rid].dims_out})`)), `elements modelos-ih ${rid}: one test model, six reference models, input dimension ${REP.items[rid].dims_out}`);
+            else expect(mc.every((c) => !$(".hp-table", c) || $$(".hp-table tr.def", c).length > 0), "elements modelos-ih RUN-0004: scikit-learn defaults marked in every table");
+          }
+          if (REP) { state.rep = REP.order[0]; openElem(id, false); flush(); }
+        }
+        if (id === "metricas") expect($$(".metric-card", pan).length === 8 && !!$('.metric-card[data-metric="balanced_accuracy"] .tag.ok', pan) && !$('.metric-card[data-metric="balanced_accuracy"] .tag.warn', pan), "elements metricas: eight cards; balanced accuracy only in RUN-0004");
+        overflow(`elements ${id}`);
+      }
+      // the address opens a tab directly
+      readHash("#elem=metricas&lang=es"); render(); flush();
+      expect(state.elem === "metricas" && $("#elems").dataset.elem === "metricas", "elements: #elem=metricas opens that tab");
+      overview(); flush();
+    }
+    // CHG-0027: the sliding windows (tab and step p10), the media of steps and tabs, and "simulate one trial"
+    if (REP) {
+      const p17 = (REP.items.P17.steps.find((x) => x.step === "DynamicModeFeatures") || {}).params, n0 = REP.items[REP.order[0]].dims_in[1];
+      for (const where of ["tab", "p10"]) {
+        if (where === "tab") openElem("representaciones", false); else selectStep(BAT_STEP);
+        flush();
+        const wa = $(where === "tab" ? "#elem-panel .win-anim" : "#detail .win-anim");
+        const nw = Math.floor((n0 - p17.window_samples) / p17.step_samples) + 1;
+        expect(!!wa && +wa.dataset.nWindows === nw && $$(".win-box", wa).length === 3 && !!$(".win-sig", wa), `${where}: sliding windows: ${nw} windows of P17, P12 and P06`);
+        if (wa) {
+          const x0 = $(".win-box.moving", wa).getAttribute("x");
+          $('[data-win="next"]', wa).dispatchEvent(new MouseEvent("click", { bubbles: true }));
+          expect(wa.dataset.window === "1" && $(".win-box.moving", wa).getAttribute("x") !== x0, `${where}: the P17 window moves one step`);
+        }
+      }
+      overview(); flush();
+    }
+    for (const m of D.media || []) for (const tg of m.targets) {
+      if (tg.startsWith("elem:")) openElem(tg.slice(5), false); else selectStep(tg);
+      flush();
+      const f = $(`${tg.startsWith("elem:") ? "#elem-panel" : "#detail"} [data-media="${m.id}"]`);
+      expect(!!f && (m.kind === "video" ? !!$("video", f) && $("video", f).muted : $("img", f).getAttribute("src") === (isDark() && m.src_dark ? m.src_dark : m.src)) && !!$("figcaption", f).textContent, `media ${m.id} in ${tg}`);
+    }
+    overview(); flush();
+    {
+      selectStep("t4"); flush();
+      const fig = $('#detail .visual[data-kind="schema"]');
+      for (const id of ["mlp", "random_forest"]) {
+        const chip = $(`.chip[data-variant="${id}"]`, fig);
+        if (!chip) continue;
+        chip.dispatchEvent(new MouseEvent("click", { bubbles: true })); flush();
+        const box = $(".arch", fig), b = box && $(".sim-btn", box);
+        expect(!!b, `t4 ${id}: a "simulate one trial" button`);
+        if (!b) continue;
+        b.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+        const cap = $(".sim-cap", box).textContent;
+        expect(box.dataset.sim === "done" && cap.includes("p̂(left_button)") && cap.includes("1 − p̂"), `t4 ${id}: the simulated trial ends in its probabilities and 1 − p̂(true class)`);
+      }
+      overview(); flush();
+    }
+    // CHG-0027: every step in two columns; its quotes in the inspector's bibliography tab, with their number
+    for (const sid of ORDER) {
+      if (sid === BAT_STEP) continue;
+      const n = (D.steps[sid].references || []).length;
+      selectStep(sid); flush();
+      const det = $("#detail"), grid = $(":scope > .step-grid", det), insp = grid && $(".inspector", grid);
+      expect(!!insp && insp.dataset.tab === "sum" && !$('.insp-panel[data-tab="sum"]', insp).hidden && $$(".insp-panel", insp).filter((p) => !p.hidden).length === 1, `${sid}: two columns, the inspector opens on the summary`);
+      expect(!!grid.classList.contains("single") === !$(":scope > .canvas", grid), `${sid}: the canvas holds the visuals`);
+      const rt = $('.insp-tab[data-tab="refs"]', insp);
+      expect(n ? !!rt && rt.textContent === T("insp_refs_n", n) && $$('.insp-panel[data-tab="refs"] .ref-card', insp).length === n : !rt, `${sid}: bibliography tab with ${n} quotes`);
+      expect(!!$('.insp-panel[data-tab="code"] .code-drawer.in-tab', insp) && $('.insp-panel[data-tab="code"]', insp).hidden, `${sid}: code in its tab, hidden until chosen`);
+      for (const t of $$(".insp-tab", insp)) {
+        t.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+        expect(insp.dataset.tab === t.dataset.tab && !$(`.insp-panel[data-tab="${t.dataset.tab}"]`, insp).hidden && t.getAttribute("aria-selected") === "true", `${sid}: inspector tab ${t.dataset.tab}`);
+      }
+      const bar = $("#map .stepbar");
+      expect(!!bar && !!$(`.sc.current[data-step="${sid}"]`, bar) && $$(".sc", bar).length === blockOf[D.steps[sid].block].paths.reduce((a, p) => a + p.steps.length, 0), `${sid}: the step bar lists the block's steps`);
+      overflow(`${sid} (two columns)`);
+    }
+    overview(); flush();
     for (const b of D.blocks) {
       click($(`#map .fblock[data-block="${b.id}"]`), `block ${b.id}`); flush();
       expect($$("#map .lanes .node").length === b.paths.reduce((a, p) => a + p.steps.length, 0), `${b.id}: nodes`);
@@ -3218,11 +3769,38 @@
     expect(!document.body.innerHTML.includes("vscode:") || !META.anonymous, "anonymous: no editor links in the page");
     // ---- home page, contextual help, representations, comparison, bibliography
     overview(); flush();
-    expect($$("#home .qcard").length === 4 && !!$("#home .click-hint"), "home: four context cards and the clickable hint");
-    for (const key of ["rq", "h"]) {
-      const n = $$(`#home [data-mp="${key}"] .mp-items > li`).length;
-      expect(n === C.mp[key].length && n > 0, `home: ${n} ${key} items, expected ${C.mp[key].length} from the Master Plan`);
-      counts2.mp_items += n;
+    // CHG-0027: the context of the study opens from four hotspots on the engraving and four pills below it
+    {
+      const fr = $("#frontis"), ir = $("img", fr).getBoundingClientRect();
+      const pins = $$(".hs-pin", fr), pills = $$("#home .hs-pill");
+      expect(pins.length === 4 && pills.length === 4 && pins.every((p, i) => p.dataset.hs === HS[i] && pills[i].dataset.hs === HS[i]), "home: four hotspots and four pills");
+      for (const p of pins) { const d = $(".hs-dot", p).getBoundingClientRect(); expect(d.left >= ir.left - 1 && d.right <= ir.right + 1 && d.top >= ir.top - 1 && d.bottom <= ir.bottom + 1, `home: hotspot ${p.dataset.hs} on the engraving`); }
+      for (const k of HS) {
+        const pin = $(`.hs-pin[data-hs="${k}"]`, fr);
+        pin.dispatchEvent(new MouseEvent("click", { bubbles: true })); flush();
+        const card = $("#hs-modal .hs-card");
+        expect(!!card && card.dataset.hs === k && $("h2", card).textContent === pick(C.intro[`${k}_t`]) && writeHash.last.includes(`hs=${k}`) && pin.getAttribute("aria-expanded") === "true", `home: hotspot ${k} opens its card`);
+        const refs = XREFS[`hs:${k}`] || [];
+        expect(refs.length > 0 && $$(".ref-card", card).length === refs.length, `home: hotspot ${k}: ${refs.length} quotes`);
+        if (k === "prove") for (const key of ["rq", "h"]) {
+          const n = $$(`[data-mp="${key}"] .mp-items > li`, card).length;
+          expect(n === C.mp[key].length && n > 0, `home: ${n} ${key} items, expected ${C.mp[key].length} from the Master Plan`);
+          counts2.mp_items += n;
+        }
+        overflow(`home: hotspot ${k}`);
+        $("#hs-modal").dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+        // the focus goes back to the pin (checked only when the document has the system focus: headless runs may not)
+        expect(!$("#hs-modal") && !state.hs && !writeHash.last.includes("hs=") && (document.activeElement === pin || !document.hasFocus()), `home: hotspot ${k} closes with Escape and gives the focus back`);
+      }
+      $("#home .hs-pill[data-hs=\"why\"]").dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      expect(!!$('#hs-modal .hs-card[data-hs="why"]'), "home: a pill opens the same card"); closeHs();
+      readHash("#hs=how&lang=es"); render(); openHs(state.hs);
+      expect(!!$('#hs-modal .hs-card[data-hs="how"]'), "home: #hs=how opens that card"); closeHs(); overview(); flush();
+      // one screen: on a desktop window the five blocks and the tabs of the elements are visible without scrolling
+      if (innerWidth >= 1300 && innerHeight >= 700) {
+        const tabs = $("#elems .elem-tabs").getBoundingClientRect(), flow = $("#map .flow-host").getBoundingClientRect();
+        expect(scrollY === 0 && flow.bottom <= innerHeight && tabs.bottom <= innerHeight, `home: flow and tabs within the first screen (${Math.round(tabs.bottom)} / ${innerHeight} px)`);
+      }
     }
     const tryHelps = (root, where) => {
       for (const b of $$("button.help", root)) {
@@ -3239,8 +3817,9 @@
       const st = D.steps[sid];
       selectStep(sid); flush();
       const det = $("#detail"), isRep = !!REP && sid === BAT_STEP;
-      expect(!!$("h2 button.help", det) && !!$(".code-drawer", det) && !$(".code-drawer", det).open, `${sid}: help on the title, code in a closed drawer`);
-      expect(!!$(".audit-drawer", det) === (isRep || !!(st.audit || st.checks.length || st.evidence.length)) && !($(".audit-drawer", det) || {}).open, `${sid}: audit drawer closed by default`);
+      const hiddenOrClosed = (d) => !!d && (d.classList.contains("in-tab") ? !!d.closest(".insp-panel").hidden : !d.open);
+      expect(!!$("h2 button.help", det) && hiddenOrClosed($(".code-drawer", det)), `${sid}: help on the title, code out of sight until asked for`);
+      expect(!!$(".audit-drawer", det) === (isRep || !!(st.audit || st.checks.length || st.evidence.length)) && (!$(".audit-drawer", det) || hiddenOrClosed($(".audit-drawer", det))), `${sid}: audit out of sight until asked for`);
       expect(!$$(".checklist", det).some((c) => !c.closest(".audit-drawer")), `${sid}: no check list outside the audit drawer`);
       const refs = isRep ? (XREFS[`rep:${state.rep}`] || []) : st.references;
       const cards = $$(".ref-card", det);
@@ -3257,7 +3836,8 @@
         overview(); flush();
         sel.value = id; sel.dispatchEvent(new Event("change")); flush();
         const it = REP.items[id], bat = id !== REP.order[0];
-        expect(state.rep === id && $(".rc-rep") && $(".rc-rep").dataset.repId === id && writeHash.last.includes(`rep=${id}`), `selector: ${id} updates the home card and the hash`);
+        openElem("representaciones"); flush();
+        expect(state.rep === id && $(".rep-cat .elem-card.current") && $(".rep-cat .elem-card.current").dataset.repId === id && writeHash.last.includes(`rep=${id}`), `selector: ${id} marks its card in the representations tab and the hash`);
         // block 1: shared by the whole battery
         openBlock("carga"); flush();
         expect(!!$('#map .bat-banner[data-banner="carga"]'), `${id}: block 1 says loading and windowing are shared`);
@@ -3388,6 +3968,14 @@
       let left = 0, tips = 0;
       overview(); flush(); i18nFlush();
       left += check(document.body, `${L}: overview`); overflow(`${L}: overview`);
+      if (D.elements) for (const id of ELEMS) for (const rid of REP && (id === "modelos-ih" || id === "representaciones") ? REP.order : [state.rep]) {
+        if (rid) state.rep = rid;
+        openElem(id, false); flush(); i18nFlush();
+        left += check($("#map"), `${L}: elements ${id} ${rid || ""}`); overflow(`${L}: elements ${id} ${rid || ""}`);
+      }
+      if (REP) state.rep = REP.order[0];
+      overview(); flush(); i18nFlush();
+      for (const k of HS) { openHs(k); i18nFlush(); left += check($("#hs-modal"), `${L}: hotspot ${k}`); overflow(`${L}: hotspot ${k}`); closeHs(); }
       click($("#routes-btn"), "routes button"); left += check($("#routes-menu"), `${L}: routes`); click($("#routes-btn"), "routes button");
       for (const b of D.blocks) { openBlock(b.id); flush(); i18nFlush(); hoverAll($("#map")); left += check($("#map"), `${L}: ${b.id}`) + check($("#crumbs"), `${L}: ${b.id}`); }
       for (const sid of ORDER) {
@@ -3499,9 +4087,11 @@
     }
     const srcs = [...new Set(Object.values(D.steps).flatMap((st) => (st.figures || []).flatMap((f) => [f.src, f.src_dark].filter(Boolean))))];
     srcs.push($("#frontis img").dataset.light, $("#frontis img").dataset.dark);
+    for (const m of D.media || []) if (m.kind === "image") srcs.push(...[m.src, m.src_dark].filter(Boolean));
     Promise.all(srcs.map((src) => new Promise((ok) => { const im = new Image(); im.onload = () => ok(im.naturalWidth > 0); im.onerror = () => ok(false); im.src = src; })))
       .then((loaded) => {
         loaded.forEach((good, i) => { expect(good, `figure ${srcs[i]} does not load`); if (good) counts2.figures_loaded += 1; });
+        expect(!T_MISSING.size, `curated texts missing from content.toml: ${[...T_MISSING].join(", ")}`);
         const out = $("#selftest-result");
         out.hidden = false;
         const lang = (x) => (/sin traducir raw/.test(x) ? 1 : /sin traducir/.test(x) ? 2 : 0);
