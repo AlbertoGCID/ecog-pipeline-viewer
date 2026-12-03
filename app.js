@@ -500,6 +500,29 @@
       add(h("span", { class: "lg" }), h("span", { class: `lg-key ${shape || "dot"}`, style: `--c:${color}` }), document.createTextNode(label))));
   }
   const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+  // Pen strokes (CHG-0025): the straight segments of arrows and connectors bow slightly, like the pen lines of a
+  // histological plate (at most 2 px, deterministic from the coordinates), and arrowheads are concave pen barbs.
+  const PEN_HEAD = "M0,1.2 Q4.4,4 10,5 Q4.4,6 0,8.8 Q2.4,5 0,1.2 z";
+  function pen(d) {
+    const tok = String(d).match(/[MLHVC]|-?\d*\.?\d+/g) || [], r = (v) => Math.round(v * 10) / 10, out = [];
+    let i = 0, x = 0, y = 0, cmd = "";
+    const num = () => +tok[i++];
+    while (i < tok.length) {
+      if (/[MLHVC]/.test(tok[i])) cmd = tok[i++];
+      if (cmd === "M") { x = num(); y = num(); out.push(`M${x},${y}`); continue; }
+      if (cmd === "C") { const a = [num(), num(), num(), num(), num(), num()]; out.push(`C${a[0]},${a[1]} ${a[2]},${a[3]} ${a[4]},${a[5]}`); x = a[4]; y = a[5]; continue; }
+      let nx = x, ny = y;
+      if (cmd === "L") { nx = num(); ny = num(); } else if (cmd === "H") nx = num(); else ny = num();
+      const dx = nx - x, dy = ny - y, len = Math.hypot(dx, dy);
+      if (len < 10) out.push(`L${nx},${ny}`);
+      else {
+        const b = Math.min(2, Math.max(0.6, len * 0.02)) * (Math.abs(Math.round(x + 3 * y + 7 * nx + 11 * ny)) % 2 ? 1 : -1);
+        out.push(`Q${r(x + dx / 2 - (dy / len) * b)},${r(y + dy / 2 + (dx / len) * b)} ${nx},${ny}`);
+      }
+      x = nx; y = ny;
+    }
+    return out.join(" ");
+  }
   const SERIES = ["var(--series-1)", "var(--series-2)", "var(--series-3)"];
   function scale(d0, d1, r0, r1) { const k = (r1 - r0) / ((d1 - d0) || 1); return (v) => r0 + (v - d0) * k; }
   function ticks(lo, hi, n = 5) {
@@ -991,7 +1014,7 @@
       S.nodes.forEach((n) => { P[n.id] = { x: pad + n.col * colW + (colW - nw) / 2, y: yRow(n.row) + (rowH - nh) / 2, w: nw, h: nh }; });
       const svg = s("svg", { width: W, height: H, viewBox: `0 0 ${W} ${H}`, class: "schema", role: "group", "aria-label": v.title });
       const defs = s("defs"), mk = s("marker", { id: `sah-${v.ref}`, viewBox: "0 0 10 10", refX: "9", refY: "5", markerWidth: "6.5", markerHeight: "6.5", orient: "auto-start-reverse" });
-      mk.appendChild(s("path", { d: "M0,0 L10,5 L0,10 z", class: "sah" }));
+      mk.appendChild(s("path", { d: PEN_HEAD, class: "sah" }));
       defs.appendChild(mk); svg.appendChild(defs);
       (S.bands || []).forEach((b) => {
         const y1 = yRow(b.from) - bandGap + 2, y2 = yRow(b.to) + rowH;
@@ -1008,7 +1031,7 @@
           const x1 = a.x + a.w, y1 = a.y + a.h / 2, x2 = c.x - 2, y2 = c.y + c.h / 2, mx = (x1 + x2) / 2;
           d = `M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}`; lx = mx; ly = (y1 + y2) / 2 - 4;
         }
-        svg.appendChild(s("path", { d, class: "sedge" + (e.cross ? " cross" : "") + (off ? " off" : ""), "marker-end": `url(#sah-${v.ref})`, "data-from": e.from, "data-to": e.to }));
+        svg.appendChild(s("path", { d: pen(d), class: "sedge" + (e.cross ? " cross" : "") + (off ? " off" : ""), "marker-end": `url(#sah-${v.ref})`, "data-from": e.from, "data-to": e.to }));
         if (e.label && !off) svg.appendChild(s("text", { x: lx, y: ly, class: "sedge-label", "text-anchor": "middle" }, e.label));
       });
       S.nodes.forEach((n) => {
@@ -1269,7 +1292,7 @@
       const f = fold(), narrow = W < 600, pad = 6;
       const svg = s("svg", { width: W, height: 100, class: "svg-chart hier", role: "group", "aria-label": v.title });
       const defs = s("defs"), mk = s("marker", { id: "hah", viewBox: "0 0 10 10", refX: "9", refY: "5", markerWidth: "7", markerHeight: "7", orient: "auto-start-reverse" });
-      mk.appendChild(s("path", { d: "M0,0 L10,5 L0,10 z", class: "hah" })); defs.appendChild(mk); svg.appendChild(defs);
+      mk.appendChild(s("path", { d: PEN_HEAD, class: "hah" })); defs.appendChild(mk); svg.appendChild(defs);
       // level 1: the days on their real dates
       svg.appendChild(s("text", { x: pad, y: 13, class: "hlevel" }, narrow ? "1 · Días en su fecha real" : "1 · Días (sesiones) en su fecha real · scans.tsv"));
       const lo = tms(days[0].start), hi = tms(days[days.length - 1].start), padT = (hi - lo) * 0.02;
@@ -1362,7 +1385,7 @@
       const subset = (c, sy) => {
         const isSet = c.side !== "future", t = totals(c.names), sh = isSet ? 66 : 44;
         if (c.joins.length) {
-          svg.appendChild(s("path", { d: `M${c.rail},${c.joins[0]} V${sy - 3}`, class: `hrail ${c.side}`, "marker-end": isSet ? "url(#hah)" : null }));
+          svg.appendChild(s("path", { d: pen(`M${c.rail},${c.joins[0]} V${sy - 3}`), class: `hrail ${c.side}`, "marker-end": isSet ? "url(#hah)" : null }));
           c.joins.forEach((jy) => svg.appendChild(s("path", { d: `M${c.rail},${jy} H${c.inner}`, class: `hrail ${c.side}` })));
         }
         const g = s("g", { class: isSet ? `hsubset ${c.side}` : `hunused`, "data-side": c.side, "data-n": String(isSet ? f[`n_${c.side}`] : t.trials) });
@@ -1708,13 +1731,13 @@
       const hpY = yy - rowGap + 18, hpH = 38 + hpLines.length * 13.5, H = hpY + hpH + 4;
       const svg = s("svg", { width: W, height: H, viewBox: `0 0 ${W} ${H}`, class: "archsvg", role: "group", "aria-label": A.title });
       const defs = s("defs"), mk = s("marker", { id: `aah-${model}`, viewBox: "0 0 10 10", refX: "9", refY: "5", markerWidth: "6.5", markerHeight: "6.5", orient: "auto-start-reverse" });
-      mk.appendChild(s("path", { d: "M0,0 L10,5 L0,10 z", class: "aah" })); defs.appendChild(mk); svg.appendChild(defs);
+      mk.appendChild(s("path", { d: PEN_HEAD, class: "aah" })); defs.appendChild(mk); svg.appendChild(defs);
       for (let i = 0; i + 1 < parts.length; i++) {
         const a = pos[i], b = pos[i + 1], ya = a.y + top + gh / 2;
         let d;
         if (Math.abs(a.y - b.y) < 1) d = `M${a.x + sw},${ya} L${b.x - 2},${b.y + top + gh / 2}`;
         else { const yb = a.y + a.h + rowGap / 2; d = `M${a.x + sw / 2},${a.y + a.h} V${yb} H${b.x + sw / 2} V${b.y - 2}`; }
-        svg.appendChild(s("path", { d, class: "aedge", "marker-end": `url(#aah-${model})` }));
+        svg.appendChild(s("path", { d: pen(d), class: "aedge", "marker-end": `url(#aah-${model})` }));
       }
       const group = (p, x, y, w, hh, inner) => {
         const g = s("g", { class: "apart" + (ui.sel === `arch:${p.id}` ? " sel" : ""), "data-part": p.id, tabindex: "0", role: "button", "aria-pressed": String(ui.sel === `arch:${p.id}`),
@@ -1781,7 +1804,7 @@
     const svg = s("svg", { width: W, height: H, viewBox: `0 0 ${W} ${H}`, class: "flow", role: "list", "aria-label": "Los cinco bloques del pipeline, en orden de ejecución" });
     const defs = s("defs");
     const mk = s("marker", { id: "ah", viewBox: "0 0 10 10", refX: "8", refY: "5", markerWidth: "7", markerHeight: "7", orient: "auto-start-reverse" });
-    mk.appendChild(s("path", { d: "M0,0 L10,5 L0,10 z", class: "ah" }));
+    mk.appendChild(s("path", { d: PEN_HEAD, class: "ah" }));
     defs.appendChild(mk);
     svg.appendChild(defs);
     D.blocks.forEach((b, i) => {
@@ -1807,7 +1830,7 @@
       svg.appendChild(g);
       if (i < n - 1) {
         const p = vertical ? `M${W / 2},${y + ch + 2} L${W / 2},${y + ch + gap - 3}` : `M${x + cw + 3},${y + ch / 2} L${x + cw + gap - 3},${y + ch / 2}`;
-        svg.appendChild(s("path", { d: p, class: "flow-arrow", "marker-end": "url(#ah)" }));
+        svg.appendChild(s("path", { d: pen(p), class: "flow-arrow", "marker-end": "url(#ah)" }));
       }
     });
     return svg;
@@ -1836,7 +1859,7 @@
     const svg = s("svg", { width: W, height: H, viewBox: `0 0 ${W} ${H}`, class: "lanes", role: "group", "aria-label": `Pasos del bloque ${b.title}` });
     const defs = s("defs");
     const mk = s("marker", { id: "ah2", viewBox: "0 0 10 10", refX: "8", refY: "5", markerWidth: "6", markerHeight: "6", orient: "auto-start-reverse" });
-    mk.appendChild(s("path", { d: "M0,0 L10,5 L0,10 z", class: "ah" }));
+    mk.appendChild(s("path", { d: PEN_HEAD, class: "ah" }));
     defs.appendChild(mk);
     svg.appendChild(defs);
     lanes.forEach((l, li) => {
@@ -1849,7 +1872,7 @@
       if (k === p.steps.length - 1) return;
       const a = pos[sid], c = pos[p.steps[k + 1]];
       const d = narrow ? `M${a.x + 24},${a.y + a.h + 1} L${c.x + 24},${c.y - 3}` : `M${a.x + a.w + 2},${a.y + a.h / 2} L${c.x - 3},${c.y + c.h / 2}`;
-      svg.appendChild(s("path", { d, class: "lane-arrow", "marker-end": "url(#ah2)", "data-from": sid }));
+      svg.appendChild(s("path", { d: pen(d), class: "lane-arrow", "marker-end": "url(#ah2)", "data-from": sid }));
     }));
     // cross edges: inputs from other lanes of the same block
     const xedges = [];
@@ -1865,7 +1888,7 @@
       let d;
       if (narrow) d = `M${a.x + a.w},${a.y + a.h / 2} C${a.x + a.w + 24},${a.y + a.h / 2} ${c.x + c.w + 24},${c.y + c.h / 2} ${c.x + c.w + 3},${c.y + c.h / 2}`;
       else { const x1 = a.x + a.w / 2, y1 = a.y + (c.y > a.y ? a.h : 0), x2 = c.x + c.w / 2, y2 = c.y + (c.y > a.y ? 0 : c.h); const my = (y1 + y2) / 2; d = `M${x1},${y1} C${x1},${my} ${x2},${my} ${x2},${y2 + (c.y > a.y ? -3 : 3)}`; }
-      xg.appendChild(s("path", { d, class: "xedge", "data-from": e.from, "data-to": e.to, "marker-end": "url(#ah2)" }));
+      xg.appendChild(s("path", { d: pen(d), class: "xedge", "data-from": e.from, "data-to": e.to, "marker-end": "url(#ah2)" }));
     });
     svg.appendChild(xg);
     const routeSteps = state.route ? new Set(D.routes.find((r) => r.id === state.route).steps) : new Set();
@@ -2130,6 +2153,7 @@
   function renderHome() {
     const sec = $("#home");
     sec.hidden = !!(state.block || state.debug || state.view);
+    $("#frontis").hidden = sec.hidden;
     if (sec.hidden) { sec.innerHTML = ""; return; }
     sec.innerHTML = "";
     const I = C.intro;
@@ -2957,9 +2981,28 @@
     expect($$("#map .flow-arrow").length === D.blocks.length - 1, "overview: arrows between blocks");
     expect($("#detail").hidden && !$("#integrity").hidden, "overview: integrity card, no detail");
     overflow("overview");
+    { // CHG-0025: frontispiece, pen strokes and the WCAG contrast of the theme tokens (parchment and sepia plate)
+      const fr = $("#frontis"), im = $("#frontis img");
+      expect(!fr.hidden && !$("#home").hidden, "overview: frontispiece shown with the home page");
+      for (const t of ["dark", "light"]) {
+        document.documentElement.dataset.theme = t; themedImages();
+        expect(im.getAttribute("src") === (t === "dark" ? im.dataset.dark : im.dataset.light), `frontispiece follows the ${t} theme`);
+        const lum = (v) => { const m = /^#([0-9a-f]{6})$/i.exec(css(v)); if (!m) return null; return [0, 2, 4].map((i) => parseInt(m[1].slice(i, i + 2), 16) / 255).map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)).reduce((a, c, i) => a + c * [0.2126, 0.7152, 0.0722][i], 0); };
+        const ratio = (a, b) => { const x = lum(a), y = lum(b); if (x === null || y === null) return 0; return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+        const need = (fg, bgs, min) => bgs.forEach((bg) => { const r = ratio(fg, bg); expect(r >= min, `${t} theme: contrast ${fg} on ${bg} = ${r.toFixed(2)} (< ${min})`); });
+        const papers = ["--bg", "--surface", "--surface-2", "--surface-3", "--code-bg"];
+        need("--text", papers, 7); need("--muted", papers, 4.5); need("--accent", ["--bg", "--surface", "--surface-2", "--accent-soft"], 4.5);
+        need("--accent-text", ["--accent"], 4.5); need("--good", ["--surface", "--good-soft"], 4.5); need("--bad", ["--surface", "--bad-soft"], 4.5); need("--warn", ["--surface", "--surface-2"], 4.5);
+        ["kw", "str", "com", "num", "fn", "def", "dec", "sec", "key"].forEach((k) => need(`--tk-${k}`, ["--code-bg"], 4.5));
+        ["--series-1", "--series-2", "--series-3", "--rep-1", "--rep-2", "--rep-3", "--rep-4", "--rep-5", "--rep-6", "--cls-left", "--cls-right"].forEach((v) => need(v, ["--surface"], 3));
+      }
+      applyTheme(theme);
+      expect($$("#map .flow-arrow").every((pth) => /[QC]/.test(pth.getAttribute("d"))), "overview: arrows drawn as pen strokes");
+    }
     for (const b of D.blocks) {
       click($(`#map .fblock[data-block="${b.id}"]`), `block ${b.id}`); flush();
       expect($$("#map .lanes .node").length === b.paths.reduce((a, p) => a + p.steps.length, 0), `${b.id}: nodes`);
+      expect($("#frontis").hidden, `${b.id}: frontispiece only on the home page`);
       expect($("#crumbs").textContent.includes(b.title), `${b.id}: crumb`);
       click($("#map [data-overview]"), `${b.id}: back to overview`); flush();
       expect(!$("#map .expansion"), `${b.id}: overview again`);
@@ -3455,6 +3498,7 @@
       }
     }
     const srcs = [...new Set(Object.values(D.steps).flatMap((st) => (st.figures || []).flatMap((f) => [f.src, f.src_dark].filter(Boolean))))];
+    srcs.push($("#frontis img").dataset.light, $("#frontis img").dataset.dark);
     Promise.all(srcs.map((src) => new Promise((ok) => { const im = new Image(); im.onload = () => ok(im.naturalWidth > 0); im.onerror = () => ok(false); im.src = src; })))
       .then((loaded) => {
         loaded.forEach((good, i) => { expect(good, `figure ${srcs[i]} does not load`); if (good) counts2.figures_loaded += 1; });

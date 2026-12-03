@@ -1,47 +1,63 @@
 /* Visor forense del pipeline: estilos. Sin fuentes ni recursos externos. */
 :root {
   color-scheme: light;
-  --bg: #f4f5f7; --surface: #ffffff; --surface-2: #eef1f5; --surface-3: #e3e8ef; --text: #1b1f24; --muted: #5b6573;
-  --line: #d4d9e1; --accent: #2a62c9; --accent-soft: #dce8fb; --accent-text: #ffffff;
-  --warn: #a35f00; --code-bg: #f6f7f9; --hl: #fff0b8;
-  --good: #1d7f45; --good-soft: #e3f4ea; --bad: #c0362c; --bad-soft: #fbe6e4;
-  --series-1: #2a78d6; --series-2: #eb6834; --series-3: #1baf7a;
-  --rep-1: #2a78d6; --rep-2: #eb6834; --rep-3: #1baf7a; --rep-4: #8a5cd1; --rep-5: #b58a00; --rep-6: #d6457a;
-  --cls-left: #6250d6; --cls-right: #eda100; /* response_type: validated pair, slots 7 and 4 */
-  --div-neg: #2a78d6; --div-mid: #eef1f5; --div-pos: #eb6834;
-  --k-caller: #6f42c1; --k-delegate: #1f7a8c; --k-config: #a35f00; --k-input: #2a62c9; --k-output: #1d7f45;
-  --tk-kw: #8b2bb9; --tk-str: #0f7b3e; --tk-com: #7b8794; --tk-num: #a94c00; --tk-fn: #1f5fbf; --tk-def: #b8125a; --tk-dec: #8a6d00; --tk-sec: #8b2bb9; --tk-key: #1f5fbf;
-  --shadow: 0 1px 2px rgba(0, 0, 0, .05), 0 6px 18px rgba(0, 0, 0, .06);
+  /* «Pergamino y tinta china» (CHG-0025): parchment, archive paper, Indian ink, sepia rules */
+  --bg: #f4ece1; --surface: #faf5ec; --surface-2: #ede3d3; --surface-3: #e3d6c2; --text: #231b15; --muted: #5c4b3b;
+  --line: #c8b8a2; --accent: #94560f; --accent-soft: #f6e6cc; --accent-text: #fff8ee; --glow: #d48c2a; --amber: #b87324;
+  --warn: #a0461f; --code-bg: #efe6d8; --hl: #f6e2b3;
+  --good: #4a6619; --good-soft: #e6ebd2; --bad: #8e2230; --bad-soft: #f5ded8;
+  /* data: histological stains, validated for colour-vision deficiency on #faf5ec (dataviz validate_palette.js) */
+  --series-1: #2f5e97; --series-2: #a0342a; --series-3: #00897b;
+  --rep-1: #2f5e97; --rep-2: #b87324; --rep-3: #00897b; --rep-4: #a0342a; --rep-5: #7a4c96; --rep-6: #5f8530;
+  --cls-left: #7a4c96; --cls-right: #b87324;
+  --div-neg: #2f5e97; --div-mid: #ede3d3; --div-pos: #a0342a;
+  --k-caller: #6b3f85; --k-delegate: #00695e; --k-config: #8a560e; --k-input: #264e70; --k-output: #4a6619;
+  --tk-kw: #8e2a4a; --tk-str: #4f6b1f; --tk-com: #6f604d; --tk-num: #9a5212; --tk-fn: #264e70; --tk-def: #9e3b2b; --tk-dec: #7a5b12; --tk-sec: #8e2a4a; --tk-key: #264e70;
+  --shadow: none;
+  --paper: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .36 0 0 0 0 .27 0 0 0 0 .17 0 0 0 .55 0'/%3E%3C/filter%3E%3Crect width='220' height='220' filter='url(%23n)' opacity='.16'/%3E%3C/svg%3E");
+  --fibre: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='360' height='360'%3E%3Cfilter id='f'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.012 .22' numOctaves='2' seed='7' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .40 0 0 0 0 .30 0 0 0 0 .18 0 0 0 .5 -.12'/%3E%3C/filter%3E%3Crect width='360' height='360' filter='url(%23f)' opacity='.22'/%3E%3C/svg%3E");
+  --lamp: radial-gradient(ellipse 80% 55% at 50% -8%, rgba(212, 140, 42, .13), transparent 70%);
   --mono: ui-monospace, "Cascadia Mono", Consolas, "SFMono-Regular", Menlo, monospace;
   --sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --serif: "Iowan Old Style", "Palatino Linotype", "Book Antiqua", Palatino, Georgia, "Yu Mincho", "Noto Serif JP", "Noto Serif SC", "SimSun", serif;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     color-scheme: dark;
-    --bg: #121418; --surface: #1a1d23; --surface-2: #22262e; --surface-3: #2b3039; --text: #e7e9ee; --muted: #9aa3b1;
-    --line: #333a45; --accent: #7aa8ff; --accent-soft: #22324c; --accent-text: #0d1420; --warn: #e3a64a;
-    --code-bg: #15181d; --hl: #3d3418; --good: #4cc485; --good-soft: #17301f; --bad: #ff7b72; --bad-soft: #3a1d1b;
-    --series-1: #3987e5; --series-2: #d95926; --series-3: #199e70;
-    --rep-1: #3987e5; --rep-2: #d95926; --rep-3: #199e70; --rep-4: #a587ef; --rep-5: #d4a72c; --rep-6: #e86c9a;
-    --cls-left: #9085e9; --cls-right: #c98500;
-    --div-neg: #3987e5; --div-mid: #2b3039; --div-pos: #d95926;
-    --k-caller: #b392f0; --k-delegate: #56c2d6; --k-config: #e3a64a; --k-input: #7aa8ff; --k-output: #4cc485;
-    --tk-kw: #d2a8ff; --tk-str: #7ee0a1; --tk-com: #7d8896; --tk-num: #f0b072; --tk-fn: #79c0ff; --tk-def: #ff8fb8; --tk-dec: #e3c26b; --tk-sec: #d2a8ff; --tk-key: #79c0ff;
-    --shadow: 0 1px 2px rgba(0, 0, 0, .4);
+    /* «Placa sepia y luz ámbar» (CHG-0025) */
+    --bg: #171310; --surface: #211b16; --surface-2: #2a221b; --surface-3: #342a21; --text: #ede3d5; --muted: #b3a08a;
+    --line: #4a3b2e; --accent: #e09f3e; --accent-soft: #3a2b17; --accent-text: #1a120a; --glow: #e09f3e; --amber: #e09f3e;
+    --warn: #e58a5f; --code-bg: #1c1612; --hl: #4a3714;
+    --good: #a3bf66; --good-soft: #26291a; --bad: #ec7b67; --bad-soft: #3a1f1a;
+    --series-1: #5a88c4; --series-2: #d45a44; --series-3: #159a86;
+    --rep-1: #5a88c4; --rep-2: #be8228; --rep-3: #159a86; --rep-4: #d45a44; --rep-5: #a372d0; --rep-6: #7e9a3e;
+    --cls-left: #a372d0; --cls-right: #be8228;
+    --div-neg: #5a88c4; --div-mid: #2a221b; --div-pos: #d45a44;
+    --k-caller: #b48adb; --k-delegate: #3fb8a6; --k-config: #e09f3e; --k-input: #7fa6d8; --k-output: #a3bf66;
+    --tk-kw: #e08a9e; --tk-str: #b5cb7a; --tk-com: #9a8873; --tk-num: #e8b068; --tk-fn: #8fb4e0; --tk-def: #ee8a6e; --tk-dec: #d9be72; --tk-sec: #e08a9e; --tk-key: #8fb4e0;
+    --shadow: none;
+    --paper: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .93 0 0 0 0 .80 0 0 0 0 .60 0 0 0 .5 0'/%3E%3C/filter%3E%3Crect width='220' height='220' filter='url(%23n)' opacity='.07'/%3E%3C/svg%3E");
+    --fibre: none;
+    --lamp: radial-gradient(ellipse 75% 50% at 50% -6%, rgba(224, 159, 62, .16), transparent 70%);
   }
 }
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --bg: #121418; --surface: #1a1d23; --surface-2: #22262e; --surface-3: #2b3039; --text: #e7e9ee; --muted: #9aa3b1;
-  --line: #333a45; --accent: #7aa8ff; --accent-soft: #22324c; --accent-text: #0d1420; --warn: #e3a64a;
-  --code-bg: #15181d; --hl: #3d3418; --good: #4cc485; --good-soft: #17301f; --bad: #ff7b72; --bad-soft: #3a1d1b;
-  --series-1: #3987e5; --series-2: #d95926; --series-3: #199e70;
-  --rep-1: #3987e5; --rep-2: #d95926; --rep-3: #199e70; --rep-4: #a587ef; --rep-5: #d4a72c; --rep-6: #e86c9a;
-  --cls-left: #9085e9; --cls-right: #c98500;
-  --div-neg: #3987e5; --div-mid: #2b3039; --div-pos: #d95926;
-  --k-caller: #b392f0; --k-delegate: #56c2d6; --k-config: #e3a64a; --k-input: #7aa8ff; --k-output: #4cc485;
-  --tk-kw: #d2a8ff; --tk-str: #7ee0a1; --tk-com: #7d8896; --tk-num: #f0b072; --tk-fn: #79c0ff; --tk-def: #ff8fb8; --tk-dec: #e3c26b; --tk-sec: #d2a8ff; --tk-key: #79c0ff;
-  --shadow: 0 1px 2px rgba(0, 0, 0, .4);
+  /* «Placa sepia y luz ámbar» (CHG-0025) */
+  --bg: #171310; --surface: #211b16; --surface-2: #2a221b; --surface-3: #342a21; --text: #ede3d5; --muted: #b3a08a;
+  --line: #4a3b2e; --accent: #e09f3e; --accent-soft: #3a2b17; --accent-text: #1a120a; --glow: #e09f3e; --amber: #e09f3e;
+  --warn: #e58a5f; --code-bg: #1c1612; --hl: #4a3714;
+  --good: #a3bf66; --good-soft: #26291a; --bad: #ec7b67; --bad-soft: #3a1f1a;
+  --series-1: #5a88c4; --series-2: #d45a44; --series-3: #159a86;
+  --rep-1: #5a88c4; --rep-2: #be8228; --rep-3: #159a86; --rep-4: #d45a44; --rep-5: #a372d0; --rep-6: #7e9a3e;
+  --cls-left: #a372d0; --cls-right: #be8228;
+  --div-neg: #5a88c4; --div-mid: #2a221b; --div-pos: #d45a44;
+  --k-caller: #b48adb; --k-delegate: #3fb8a6; --k-config: #e09f3e; --k-input: #7fa6d8; --k-output: #a3bf66;
+  --tk-kw: #e08a9e; --tk-str: #b5cb7a; --tk-com: #9a8873; --tk-num: #e8b068; --tk-fn: #8fb4e0; --tk-def: #ee8a6e; --tk-dec: #d9be72; --tk-sec: #e08a9e; --tk-key: #8fb4e0;
+  --shadow: none;
+  --paper: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .93 0 0 0 0 .80 0 0 0 0 .60 0 0 0 .5 0'/%3E%3C/filter%3E%3Crect width='220' height='220' filter='url(%23n)' opacity='.07'/%3E%3C/svg%3E");
+  --fibre: none;
+  --lamp: radial-gradient(ellipse 75% 50% at 50% -6%, rgba(224, 159, 62, .16), transparent 70%);
 }
 
 * { box-sizing: border-box; }
@@ -820,3 +836,91 @@ details.r4-ref > .r4-inner { padding: 0 .8rem .8rem; }
 .chip.role-reference { border-style: dashed; }
 .chip.role-test { border-color: var(--good); }
 .sp-role { display: flex; align-items: baseline; gap: .4rem; flex-wrap: wrap; margin: .3rem 0 .5rem; font-size: .84rem; }
+/* ============================================================== v5 (CHG-0025): Cajal plates, Indian ink and amber light */
+/* paper: parchment grain, faint laid fibres and a warm lamp from above (all inline SVG / gradients, no external files) */
+html { background-color: var(--bg); }
+body { background-color: var(--bg); background-image: var(--lamp), var(--fibre), var(--paper); background-repeat: no-repeat, repeat, repeat; background-attachment: fixed, scroll, scroll; }
+::selection { background: var(--hl); color: var(--text); }
+
+/* typography: editorial serif for titles, open-tracked sans for labels, warm mono on lab cards */
+h1, h2, .qcard h3, .ref-title, .mcard h4, .integrity-card h2 { font-family: var(--serif); font-weight: 600; letter-spacing: .005em; }
+h1 { font-size: 1.42rem; }
+h2 { font-size: 1.38rem; }
+.qcard h3 { font-size: 1.1rem; }
+h3, .tag, .vside, .bt-lvl, .sp-params-title, .badge, .dk, .chips-label, .helppop .hp-row b, .ref-loc .rl-k { letter-spacing: .08em; }
+details.drawer .dr-title, .sub { letter-spacing: .04em; }
+.sub { font-size: .8rem; }
+h3 { font-size: .74rem; }
+:root:lang(ja) :is(h3, .tag, .vside, .bt-lvl, .sp-params-title, .badge, .dk, .chips-label, details.drawer .dr-title, .sub),
+:root:lang(zh) :is(h3, .tag, .vside, .bt-lvl, .sp-params-title, .badge, .dk, .chips-label, details.drawer .dr-title, .sub) { letter-spacing: .02em; }
+#title::before { content: "\2766"; color: var(--amber); margin-right: .45rem; font-size: .85em; font-family: var(--serif); }
+.summary, .rep-view .summary { font-family: var(--serif); font-size: 1.02rem; line-height: 1.55; }
+.ref-quote { font-family: var(--serif); }
+
+/* rules instead of floating cards: 1px sepia fillets, a second inner rule like a plate mark, small radii */
+.card, .detail, .expansion, .qcard { border-radius: 3px; background-color: var(--surface); background-image: var(--paper);
+  box-shadow: inset 0 0 0 3px var(--surface), inset 0 0 0 4px color-mix(in srgb, var(--line) 55%, transparent); }
+.mcard { box-shadow: none; }
+details.drawer, details.r4-ref, details.more, figure.chart, .arch, .dep, .codeblock, .ref-card, .trace, .checks, .bt-daycard, .bt-daysbox, .bt-head,
+.tshape, .shape, .bat-lead, .bat-tag, .prelim, .rep-banner, .audit-goal, .click-hint, .example, .stat, .routebar, .search-box, .routes-menu,
+.tooltip, pre.file, .lang-switch, .rep-switch select, .btn, .chip, .chain-step, .pill, .rep-tab, .cls-tag, .kind, .tc-meta .dims, .col-chip, .bt-close { border-radius: 3px; }
+.tag, .badge, .vk, .bt-badge, .u-cell, .rep-chip, .bt-day, .spec-step { border-radius: 2px; }
+.routes-menu, .search-box { box-shadow: 0 10px 30px rgba(35, 27, 21, .22); }
+.tooltip { box-shadow: 0 4px 14px rgba(35, 27, 21, .16); }
+
+/* header: an archive folder strip with a double rule */
+.top { background-color: var(--surface); background-image: var(--paper); border-bottom: 3px double var(--line); }
+.crumbs button, a { text-underline-offset: .18em; }
+
+/* controls */
+.btn, .pill, .chip, .chain-step, .lang-btn, .rep-switch select, .bt-head, .bt-day { transition: border-color .15s, background-color .15s, box-shadow .15s; }
+.btn:hover, .pill:hover, .chip:hover, .chain-step:hover, .rep-switch select:hover, button.bt-head:hover { border-color: var(--glow); background-color: var(--accent-soft); }
+.lang-btn[aria-pressed="true"] { box-shadow: inset 0 -2px 0 var(--glow); }
+:focus-visible { outline: 2px solid var(--glow); outline-offset: 2px; box-shadow: 0 0 0 5px color-mix(in srgb, var(--glow) 22%, transparent); }
+.pill .bn { font-family: var(--serif); }
+.pill.current, .chip[aria-checked="true"], .chain-step[aria-checked="true"], .bt-day[aria-pressed="true"], .spec-step.end {
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--glow) 25%, transparent); }
+
+/* overview: engraved block cards, ink arrows drawn with a pen, amber numbers */
+.fblock .card { fill: var(--surface); stroke: var(--line); stroke-width: 1.2; filter: none; }
+.fblock:hover .card, .fblock:focus .card, .clickable-hint .fblock:hover .card { stroke: var(--glow); stroke-width: 1.6; filter: drop-shadow(0 0 6px color-mix(in srgb, var(--glow) 45%, transparent)); }
+.fblock .num-bg { fill: var(--accent-soft); stroke: var(--amber); stroke-width: 1; }
+.fblock .num { fill: var(--accent); font: 700 13px var(--serif); }
+.fblock .ftitle { font: 600 16px var(--serif); }
+.flow-arrow { stroke: var(--text); stroke-width: 1.7; stroke-dasharray: none; animation: none; stroke-linecap: round; opacity: .85; }
+.ah { fill: var(--text); }
+.lane-arrow { stroke: var(--muted); stroke-width: 1.5; stroke-linecap: round; opacity: .9; }
+.lane-title { letter-spacing: .05em; }
+.node .nbox { fill: var(--surface); stroke: var(--line); }
+.node:hover .nbox, .node:focus .nbox { stroke: var(--glow); fill: var(--accent-soft); }
+.node.active .nbox { fill: var(--accent); stroke: var(--accent); filter: drop-shadow(0 0 7px color-mix(in srgb, var(--glow) 65%, transparent)); }
+.node.audit .nbox { stroke: var(--amber); }
+.schema .sedge, .archsvg .aedge, .hier .hrail { stroke-linecap: round; }
+.schema .sah, .archsvg .aah { fill: var(--muted); }
+.schema .snode.here .sbox, .archsvg .apart.sel .abox { filter: drop-shadow(0 0 5px color-mix(in srgb, var(--glow) 50%, transparent)); }
+
+/* lab cards: code and metrics on index-card paper */
+pre.code, pre.file { background-color: var(--code-bg); }
+code { background: var(--code-bg); }
+.codehead, .checks-head { background-color: var(--surface-2); border-bottom: 1px solid var(--line); }
+.stat { background: var(--code-bg); border: 1px solid var(--line); }
+.stat b { font-family: var(--serif); font-weight: 600; font-variant-numeric: oldstyle-nums tabular-nums; }
+pre.code .ln.hit { box-shadow: inset 3px 0 0 var(--glow); }
+table th { letter-spacing: .03em; }
+
+/* data marks: ink on paper */
+.svg-chart .grid { opacity: .55; }
+.svg-chart .dot, .cgroup .cdot { stroke: var(--surface); }
+.wave .wl.before { stroke: var(--muted); }
+.svg-chart .cm-text.on-dark { fill: #fff8ee; }
+
+/* chips that print white on a stain: ink on the dark plate */
+:root[data-theme="dark"] :is(.rep-chip, .rep-tab.current) { color: #171310; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) :is(.rep-chip, .rep-tab.current) { color: #171310; } }
+
+/* frontispiece of the home page (figures.plate_svg): one engraving per theme */
+.frontis { max-width: 1240px; margin: 12px auto 0; padding: 0 16px; }
+.frontis img { display: block; width: 100%; height: auto; }
+.frontis + main { padding-top: 6px; }
+
+@media print { body { background: #fff; } .frontis { display: none; } }

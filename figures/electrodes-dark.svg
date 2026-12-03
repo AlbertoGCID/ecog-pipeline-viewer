@@ -1,84 +1,85 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="760" height="448" viewBox="0 0 760 448" font-family="system-ui, -apple-system, Segoe UI, Roboto, sans-serif" role="img" aria-label="Disposición de los electrodos ECoG">
-<rect x="0" y="0" width="760" height="448" rx="10" fill="#1a1d23" stroke="#333a45"/>
-<text x="20" y="26" font-size="14" font-weight="700" fill="#e7e9ee">Electrodos ECoG de la sesión day197 (electrodes.tsv)</text>
-<text x="20" y="44" font-size="11.5" fill="#9aa3b1">Coordenadas en mm dentro de cada matriz. Color: canal usado por el protocolo, por grupo de referencia media común.</text>
-<text x="50.0" y="68" font-size="12.5" font-weight="700" fill="#e7e9ee">Left_Sheet</text>
-<text x="50.0" y="82" font-size="11" fill="#9aa3b1">15 canales en la media común</text>
-<circle cx="60.0" cy="104.0" r="6.5" fill="#3987e5" stroke="#1a1d23" stroke-width="2"><title>CH01: Left_Sheet, usado</title></circle>
-<text x="70.0" y="108.0" font-size="10" fill="#e7e9ee">CH01</text>
-<circle cx="60.0" cy="160.0" r="6.5" fill="#3987e5" stroke="#1a1d23" stroke-width="2"><title>CH02: Left_Sheet, usado</title></circle>
-<text x="70.0" y="164.0" font-size="10" fill="#e7e9ee">CH02</text>
-<circle cx="60.0" cy="216.0" r="6.5" fill="#3987e5" stroke="#1a1d23" stroke-width="2"><title>CH03: Left_Sheet, usado</title></circle>
-<text x="70.0" y="220.0" font-size="10" fill="#e7e9ee">CH03</text>
-<circle cx="60.0" cy="272.0" r="6.5" fill="#3987e5" stroke="#1a1d23" stroke-width="2"><title>CH04: Left_Sheet, usado</title></circle>
-<text x="70.0" y="276.0" font-size="10" fill="#e7e9ee">CH04</text>
-<circle cx="100.0" cy="116.0" r="6.5" fill="#3987e5" stroke="#1a1d23" stroke-width="2"><title>CH05: Left_Sheet, usado</title></circle>
-<text x="110.0" y="120.0" font-size="10" fill="#e7e9ee">CH05</text>
-<circle cx="100.0" cy="156.0" r="6.5" fill="#3987e5" stroke="#1a1d23" stroke-width="2"><title>CH06: Left_Sheet, usado</title></circle>
-<text x="110.0" y="160.0" font-size="10" fill="#e7e9ee">CH06</text>
-<circle cx="100.0" cy="196.0" r="6.5" fill="#3987e5" stroke="#1a1d23" stroke-width="2"><title>CH07: Left_Sheet, usado</title></circle>
-<text x="110.0" y="200.0" font-size="10" fill="#e7e9ee">CH07</text>
-<circle cx="100.0" cy="236.0" r="6.5" fill="#3987e5" stroke="#1a1d23" stroke-width="2"><title>CH08: Left_Sheet, usado</title></circle>
-<text x="110.0" y="240.0" font-size="10" fill="#e7e9ee">CH08</text>
-<circle cx="100.0" cy="292.0" r="6.5" fill="#3987e5" stroke="#1a1d23" stroke-width="2"><title>CH09: Left_Sheet, usado</title></circle>
-<text x="110.0" y="296.0" font-size="10" fill="#e7e9ee">CH09</text>
-<circle cx="100.0" cy="348.0" r="6.5" fill="#3987e5" stroke="#1a1d23" stroke-width="2"><title>CH10: Left_Sheet, usado</title></circle>
-<text x="110.0" y="352.0" font-size="10" fill="#e7e9ee">CH10</text>
-<circle cx="64.0" cy="304.0" r="6" fill="#1a1d23" stroke="#9aa3b1" stroke-width="2"><title>CH11: electrodo de referencia (Left_Ref), no usado</title></circle>
-<circle cx="64.0" cy="304.0" r="2" fill="#9aa3b1"/>
-<text x="74.0" y="308.0" font-size="10" fill="#9aa3b1">CH11</text>
-<circle cx="140.0" cy="128.0" r="6.5" fill="#3987e5" stroke="#1a1d23" stroke-width="2"><title>CH12: Left_Sheet, usado</title></circle>
-<text x="150.0" y="132.0" font-size="10" fill="#e7e9ee">CH12</text>
-<circle cx="140.0" cy="168.0" r="6.5" fill="#3987e5" stroke="#1a1d23" stroke-width="2"><title>CH13: Left_Sheet, usado</title></circle>
-<text x="150.0" y="172.0" font-size="10" fill="#e7e9ee">CH13</text>
-<circle cx="140.0" cy="208.0" r="6.5" fill="#3987e5" stroke="#1a1d23" stroke-width="2"><title>CH14: Left_Sheet, usado</title></circle>
-<text x="150.0" y="212.0" font-size="10" fill="#e7e9ee">CH14</text>
-<circle cx="140.0" cy="248.0" r="6.5" fill="#3987e5" stroke="#1a1d23" stroke-width="2"><title>CH15: Left_Sheet, usado</title></circle>
-<text x="150.0" y="252.0" font-size="10" fill="#e7e9ee">CH15</text>
-<circle cx="140.0" cy="304.0" r="6.5" fill="#3987e5" stroke="#1a1d23" stroke-width="2"><title>CH16: Left_Sheet, usado</title></circle>
-<text x="150.0" y="308.0" font-size="10" fill="#e7e9ee">CH16</text>
-<path d="M60.0,378.0 h40.0" stroke="#e7e9ee" stroke-width="2"/>
-<text x="60.0" y="392.0" font-size="10" fill="#9aa3b1">5 mm</text>
-<text x="270.0" y="68" font-size="12.5" font-weight="700" fill="#e7e9ee">Right_Sheet</text>
-<text x="270.0" y="82" font-size="11" fill="#9aa3b1">14 canales en la media común</text>
-<circle cx="360.0" cy="104.0" r="6.5" fill="#d95926" stroke="#1a1d23" stroke-width="2"><title>CH17: Right_Sheet, usado</title></circle>
-<text x="370.0" y="108.0" font-size="10" fill="#e7e9ee">CH17</text>
-<circle cx="360.0" cy="160.0" r="6.5" fill="#d95926" stroke="#1a1d23" stroke-width="2"><title>CH18: Right_Sheet, usado</title></circle>
-<text x="370.0" y="164.0" font-size="10" fill="#e7e9ee">CH18</text>
-<circle cx="360.0" cy="216.0" r="6.5" fill="#d95926" stroke="#1a1d23" stroke-width="2"><title>CH19: Right_Sheet, usado</title></circle>
-<text x="370.0" y="220.0" font-size="10" fill="#e7e9ee">CH19</text>
-<circle cx="360.0" cy="272.0" r="6.5" fill="#d95926" stroke="#1a1d23" stroke-width="2"><title>CH20: Right_Sheet, usado</title></circle>
-<text x="370.0" y="276.0" font-size="10" fill="#e7e9ee">CH20</text>
-<circle cx="320.0" cy="116.0" r="6.5" fill="#d95926" stroke="#1a1d23" stroke-width="2"><title>CH21: Right_Sheet, usado</title></circle>
-<text x="330.0" y="120.0" font-size="10" fill="#e7e9ee">CH21</text>
-<circle cx="320.0" cy="156.0" r="6.5" fill="#d95926" stroke="#1a1d23" stroke-width="2"><title>CH22: Right_Sheet, usado</title></circle>
-<text x="330.0" y="160.0" font-size="10" fill="#e7e9ee">CH22</text>
-<circle cx="320.0" cy="196.0" r="6.5" fill="#d95926" stroke="#1a1d23" stroke-width="2"><title>CH23: Right_Sheet, usado</title></circle>
-<text x="330.0" y="200.0" font-size="10" fill="#e7e9ee">CH23</text>
-<circle cx="320.0" cy="236.0" r="6.5" fill="#d95926" stroke="#1a1d23" stroke-width="2"><title>CH24: Right_Sheet, usado</title></circle>
-<text x="330.0" y="240.0" font-size="10" fill="#e7e9ee">CH24</text>
-<circle cx="320.0" cy="292.0" r="6.5" fill="#d95926" stroke="#1a1d23" stroke-width="2"><title>CH25: Right_Sheet, usado</title></circle>
-<text x="330.0" y="296.0" font-size="10" fill="#e7e9ee">CH25</text>
-<circle cx="320.0" cy="348.0" r="6" fill="#1a1d23" stroke="#9aa3b1" stroke-width="1.5" stroke-dasharray="2 2"><title>CH26: en la matriz, fuera del protocolo</title></circle>
-<path d="M316.5,344.5 L323.5,351.5 M323.5,344.5 L316.5,351.5" stroke="#9aa3b1" stroke-width="1.5"/>
-<text x="330.0" y="352.0" font-size="10" fill="#9aa3b1">CH26</text>
-<circle cx="356.0" cy="304.0" r="6" fill="#1a1d23" stroke="#9aa3b1" stroke-width="2"><title>CH27: electrodo de referencia (Right_Ref), no usado</title></circle>
-<circle cx="356.0" cy="304.0" r="2" fill="#9aa3b1"/>
-<text x="366.0" y="308.0" font-size="10" fill="#9aa3b1">CH27</text>
-<circle cx="280.0" cy="128.0" r="6.5" fill="#d95926" stroke="#1a1d23" stroke-width="2"><title>CH28: Right_Sheet, usado</title></circle>
-<text x="290.0" y="132.0" font-size="10" fill="#e7e9ee">CH28</text>
-<circle cx="280.0" cy="168.0" r="6.5" fill="#d95926" stroke="#1a1d23" stroke-width="2"><title>CH29: Right_Sheet, usado</title></circle>
-<text x="290.0" y="172.0" font-size="10" fill="#e7e9ee">CH29</text>
-<circle cx="280.0" cy="208.0" r="6.5" fill="#d95926" stroke="#1a1d23" stroke-width="2"><title>CH30: Right_Sheet, usado</title></circle>
-<text x="290.0" y="212.0" font-size="10" fill="#e7e9ee">CH30</text>
-<circle cx="280.0" cy="248.0" r="6.5" fill="#d95926" stroke="#1a1d23" stroke-width="2"><title>CH31: Right_Sheet, usado</title></circle>
-<text x="290.0" y="252.0" font-size="10" fill="#e7e9ee">CH31</text>
-<circle cx="280.0" cy="304.0" r="6.5" fill="#d95926" stroke="#1a1d23" stroke-width="2"><title>CH32: Right_Sheet, usado</title></circle>
-<text x="290.0" y="308.0" font-size="10" fill="#e7e9ee">CH32</text>
-<path d="M280.0,378.0 h40.0" stroke="#e7e9ee" stroke-width="2"/>
-<text x="280.0" y="392.0" font-size="10" fill="#9aa3b1">5 mm</text>
-<circle cx="26" cy="414.0" r="6" fill="#3987e5"/><text x="38" y="418.0" font-size="11.5" fill="#e7e9ee">Left_Sheet (usado)</text>
-<circle cx="186" cy="414.0" r="6" fill="#d95926"/><text x="198" y="418.0" font-size="11.5" fill="#e7e9ee">Right_Sheet (usado)</text>
-<circle cx="353" cy="414.0" r="5.5" fill="#1a1d23" stroke="#9aa3b1" stroke-width="2"/><circle cx="353" cy="414.0" r="2" fill="#9aa3b1"/><text x="365" y="418.0" font-size="11.5" fill="#e7e9ee">referencia (no usado)</text>
-<circle cx="513" cy="414.0" r="5.5" fill="#1a1d23" stroke="#9aa3b1" stroke-width="1.5" stroke-dasharray="2 2"/><text x="525" y="418.0" font-size="11.5" fill="#e7e9ee">fuera del protocolo</text>
+<rect x="0.5" y="0.5" width="759" height="447" rx="3" fill="#211b16" stroke="#4a3b2e"/>
+<rect x="5.5" y="5.5" width="749" height="437" rx="1.5" fill="none" stroke="#4a3b2e" stroke-width="0.6"/>
+<text x="20" y="28" font-size="15" font-weight="600" font-family="Iowan Old Style, Palatino Linotype, Book Antiqua, Palatino, Georgia, serif" fill="#ede3d5">Electrodos ECoG de la sesión day197 (electrodes.tsv)</text>
+<text x="20" y="44" font-size="11.5" fill="#b3a08a">Coordenadas en mm dentro de cada matriz. Color: canal usado por el protocolo, por grupo de referencia media común.</text>
+<text x="50.0" y="68" font-size="12.5" font-weight="700" fill="#ede3d5">Left_Sheet</text>
+<text x="50.0" y="82" font-size="11" fill="#b3a08a">15 canales en la media común</text>
+<circle cx="60.0" cy="104.0" r="6.5" fill="#5a88c4" stroke="#211b16" stroke-width="2"><title>CH01: Left_Sheet, usado</title></circle>
+<text x="70.0" y="108.0" font-size="10" fill="#ede3d5">CH01</text>
+<circle cx="60.0" cy="160.0" r="6.5" fill="#5a88c4" stroke="#211b16" stroke-width="2"><title>CH02: Left_Sheet, usado</title></circle>
+<text x="70.0" y="164.0" font-size="10" fill="#ede3d5">CH02</text>
+<circle cx="60.0" cy="216.0" r="6.5" fill="#5a88c4" stroke="#211b16" stroke-width="2"><title>CH03: Left_Sheet, usado</title></circle>
+<text x="70.0" y="220.0" font-size="10" fill="#ede3d5">CH03</text>
+<circle cx="60.0" cy="272.0" r="6.5" fill="#5a88c4" stroke="#211b16" stroke-width="2"><title>CH04: Left_Sheet, usado</title></circle>
+<text x="70.0" y="276.0" font-size="10" fill="#ede3d5">CH04</text>
+<circle cx="100.0" cy="116.0" r="6.5" fill="#5a88c4" stroke="#211b16" stroke-width="2"><title>CH05: Left_Sheet, usado</title></circle>
+<text x="110.0" y="120.0" font-size="10" fill="#ede3d5">CH05</text>
+<circle cx="100.0" cy="156.0" r="6.5" fill="#5a88c4" stroke="#211b16" stroke-width="2"><title>CH06: Left_Sheet, usado</title></circle>
+<text x="110.0" y="160.0" font-size="10" fill="#ede3d5">CH06</text>
+<circle cx="100.0" cy="196.0" r="6.5" fill="#5a88c4" stroke="#211b16" stroke-width="2"><title>CH07: Left_Sheet, usado</title></circle>
+<text x="110.0" y="200.0" font-size="10" fill="#ede3d5">CH07</text>
+<circle cx="100.0" cy="236.0" r="6.5" fill="#5a88c4" stroke="#211b16" stroke-width="2"><title>CH08: Left_Sheet, usado</title></circle>
+<text x="110.0" y="240.0" font-size="10" fill="#ede3d5">CH08</text>
+<circle cx="100.0" cy="292.0" r="6.5" fill="#5a88c4" stroke="#211b16" stroke-width="2"><title>CH09: Left_Sheet, usado</title></circle>
+<text x="110.0" y="296.0" font-size="10" fill="#ede3d5">CH09</text>
+<circle cx="100.0" cy="348.0" r="6.5" fill="#5a88c4" stroke="#211b16" stroke-width="2"><title>CH10: Left_Sheet, usado</title></circle>
+<text x="110.0" y="352.0" font-size="10" fill="#ede3d5">CH10</text>
+<circle cx="64.0" cy="304.0" r="6" fill="#211b16" stroke="#b3a08a" stroke-width="2"><title>CH11: electrodo de referencia (Left_Ref), no usado</title></circle>
+<circle cx="64.0" cy="304.0" r="2" fill="#b3a08a"/>
+<text x="74.0" y="308.0" font-size="10" fill="#b3a08a">CH11</text>
+<circle cx="140.0" cy="128.0" r="6.5" fill="#5a88c4" stroke="#211b16" stroke-width="2"><title>CH12: Left_Sheet, usado</title></circle>
+<text x="150.0" y="132.0" font-size="10" fill="#ede3d5">CH12</text>
+<circle cx="140.0" cy="168.0" r="6.5" fill="#5a88c4" stroke="#211b16" stroke-width="2"><title>CH13: Left_Sheet, usado</title></circle>
+<text x="150.0" y="172.0" font-size="10" fill="#ede3d5">CH13</text>
+<circle cx="140.0" cy="208.0" r="6.5" fill="#5a88c4" stroke="#211b16" stroke-width="2"><title>CH14: Left_Sheet, usado</title></circle>
+<text x="150.0" y="212.0" font-size="10" fill="#ede3d5">CH14</text>
+<circle cx="140.0" cy="248.0" r="6.5" fill="#5a88c4" stroke="#211b16" stroke-width="2"><title>CH15: Left_Sheet, usado</title></circle>
+<text x="150.0" y="252.0" font-size="10" fill="#ede3d5">CH15</text>
+<circle cx="140.0" cy="304.0" r="6.5" fill="#5a88c4" stroke="#211b16" stroke-width="2"><title>CH16: Left_Sheet, usado</title></circle>
+<text x="150.0" y="308.0" font-size="10" fill="#ede3d5">CH16</text>
+<path d="M60.0,378.0 h40.0" stroke="#ede3d5" stroke-width="2"/>
+<text x="60.0" y="392.0" font-size="10" fill="#b3a08a">5 mm</text>
+<text x="270.0" y="68" font-size="12.5" font-weight="700" fill="#ede3d5">Right_Sheet</text>
+<text x="270.0" y="82" font-size="11" fill="#b3a08a">14 canales en la media común</text>
+<circle cx="360.0" cy="104.0" r="6.5" fill="#d45a44" stroke="#211b16" stroke-width="2"><title>CH17: Right_Sheet, usado</title></circle>
+<text x="370.0" y="108.0" font-size="10" fill="#ede3d5">CH17</text>
+<circle cx="360.0" cy="160.0" r="6.5" fill="#d45a44" stroke="#211b16" stroke-width="2"><title>CH18: Right_Sheet, usado</title></circle>
+<text x="370.0" y="164.0" font-size="10" fill="#ede3d5">CH18</text>
+<circle cx="360.0" cy="216.0" r="6.5" fill="#d45a44" stroke="#211b16" stroke-width="2"><title>CH19: Right_Sheet, usado</title></circle>
+<text x="370.0" y="220.0" font-size="10" fill="#ede3d5">CH19</text>
+<circle cx="360.0" cy="272.0" r="6.5" fill="#d45a44" stroke="#211b16" stroke-width="2"><title>CH20: Right_Sheet, usado</title></circle>
+<text x="370.0" y="276.0" font-size="10" fill="#ede3d5">CH20</text>
+<circle cx="320.0" cy="116.0" r="6.5" fill="#d45a44" stroke="#211b16" stroke-width="2"><title>CH21: Right_Sheet, usado</title></circle>
+<text x="330.0" y="120.0" font-size="10" fill="#ede3d5">CH21</text>
+<circle cx="320.0" cy="156.0" r="6.5" fill="#d45a44" stroke="#211b16" stroke-width="2"><title>CH22: Right_Sheet, usado</title></circle>
+<text x="330.0" y="160.0" font-size="10" fill="#ede3d5">CH22</text>
+<circle cx="320.0" cy="196.0" r="6.5" fill="#d45a44" stroke="#211b16" stroke-width="2"><title>CH23: Right_Sheet, usado</title></circle>
+<text x="330.0" y="200.0" font-size="10" fill="#ede3d5">CH23</text>
+<circle cx="320.0" cy="236.0" r="6.5" fill="#d45a44" stroke="#211b16" stroke-width="2"><title>CH24: Right_Sheet, usado</title></circle>
+<text x="330.0" y="240.0" font-size="10" fill="#ede3d5">CH24</text>
+<circle cx="320.0" cy="292.0" r="6.5" fill="#d45a44" stroke="#211b16" stroke-width="2"><title>CH25: Right_Sheet, usado</title></circle>
+<text x="330.0" y="296.0" font-size="10" fill="#ede3d5">CH25</text>
+<circle cx="320.0" cy="348.0" r="6" fill="#211b16" stroke="#b3a08a" stroke-width="1.5" stroke-dasharray="2 2"><title>CH26: en la matriz, fuera del protocolo</title></circle>
+<path d="M316.5,344.5 L323.5,351.5 M323.5,344.5 L316.5,351.5" stroke="#b3a08a" stroke-width="1.5"/>
+<text x="330.0" y="352.0" font-size="10" fill="#b3a08a">CH26</text>
+<circle cx="356.0" cy="304.0" r="6" fill="#211b16" stroke="#b3a08a" stroke-width="2"><title>CH27: electrodo de referencia (Right_Ref), no usado</title></circle>
+<circle cx="356.0" cy="304.0" r="2" fill="#b3a08a"/>
+<text x="366.0" y="308.0" font-size="10" fill="#b3a08a">CH27</text>
+<circle cx="280.0" cy="128.0" r="6.5" fill="#d45a44" stroke="#211b16" stroke-width="2"><title>CH28: Right_Sheet, usado</title></circle>
+<text x="290.0" y="132.0" font-size="10" fill="#ede3d5">CH28</text>
+<circle cx="280.0" cy="168.0" r="6.5" fill="#d45a44" stroke="#211b16" stroke-width="2"><title>CH29: Right_Sheet, usado</title></circle>
+<text x="290.0" y="172.0" font-size="10" fill="#ede3d5">CH29</text>
+<circle cx="280.0" cy="208.0" r="6.5" fill="#d45a44" stroke="#211b16" stroke-width="2"><title>CH30: Right_Sheet, usado</title></circle>
+<text x="290.0" y="212.0" font-size="10" fill="#ede3d5">CH30</text>
+<circle cx="280.0" cy="248.0" r="6.5" fill="#d45a44" stroke="#211b16" stroke-width="2"><title>CH31: Right_Sheet, usado</title></circle>
+<text x="290.0" y="252.0" font-size="10" fill="#ede3d5">CH31</text>
+<circle cx="280.0" cy="304.0" r="6.5" fill="#d45a44" stroke="#211b16" stroke-width="2"><title>CH32: Right_Sheet, usado</title></circle>
+<text x="290.0" y="308.0" font-size="10" fill="#ede3d5">CH32</text>
+<path d="M280.0,378.0 h40.0" stroke="#ede3d5" stroke-width="2"/>
+<text x="280.0" y="392.0" font-size="10" fill="#b3a08a">5 mm</text>
+<circle cx="26" cy="414.0" r="6" fill="#5a88c4"/><text x="38" y="418.0" font-size="11.5" fill="#ede3d5">Left_Sheet (usado)</text>
+<circle cx="186" cy="414.0" r="6" fill="#d45a44"/><text x="198" y="418.0" font-size="11.5" fill="#ede3d5">Right_Sheet (usado)</text>
+<circle cx="353" cy="414.0" r="5.5" fill="#211b16" stroke="#b3a08a" stroke-width="2"/><circle cx="353" cy="414.0" r="2" fill="#b3a08a"/><text x="365" y="418.0" font-size="11.5" fill="#ede3d5">referencia (no usado)</text>
+<circle cx="513" cy="414.0" r="5.5" fill="#211b16" stroke="#b3a08a" stroke-width="1.5" stroke-dasharray="2 2"/><text x="525" y="418.0" font-size="11.5" fill="#ede3d5">fuera del protocolo</text>
 </svg>
