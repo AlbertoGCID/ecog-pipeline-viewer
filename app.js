@@ -2176,6 +2176,8 @@
       panes = { sum: [summary, $(":scope > .bat-tag", box), $(":scope > .io-wrap", out), ...$$(":scope > .example", out)].filter(Boolean), data: [$(":scope > .real", out)].filter(Boolean),
         code: [$(":scope > .code-drawer", out)].filter(Boolean), refs: rd ? [rd] : [], audit: [$(":scope > .audit-drawer", out)].filter(Boolean) };
     }
+    const cn = ["t4", "r2", "r5"].includes(st.id) ? campaignNote(st.id) : null; // CHG-0030
+    if (cn) panes.sum.splice(1, 0, cn);
     const canvas = add(h("div", { class: "canvas" }), canvasKids.filter(Boolean));
     VKEY = `${st.id}#insp`;
     const insp = inspector(st.id, panes);
@@ -2199,11 +2201,47 @@
     if (state.hs && $("#hs-modal")) openHs(state.hs, hsReturn); // a language change redraws the open card
   }
 
-  // ------------------------------------------------------------------ representations (RUN-0016, RUN-0017 and later runs in outputs/)
+  // ------------------------------------------------------------------ representations (CHG-0030: the 144 block runs of RUN-0019)
   const statusTxt = (it) => (it.status === "approved" ? T("st_approved") : T("st_provisional"));
-  function prelimNote() {
+  function prelimNote() { // CHG-0030: the complete campaign, descriptive (was: the preliminary one-block check)
+    const Cp = REP.campaign || {};
     return add(h("div", { class: "prelim", role: "note", translate: "no" }), add(h("div", { class: "prelim-head" }), tn("b", {}, T("prelim")), helpBtn("prelim")),
-      tn("p", {}, T("prelim_body", (REP.authorised_blocks || []).join(", ") || "—")));
+      tn("p", {}, T("prelim_body", intL(Cp.n_runs), REP.order.length, (REP.planned.blocks || []).length, (REP.planned.seeds || []).join(" · "), commitNote(Cp.commit), Cp.evaluation, Cp.sessions, intL(Cp.draws))));
+  }
+  // the campaign's commit, only where it is shown (the anonymous bundle replaces commit hashes by a token: then nothing)
+  const commitNote = (c) => (!c || /^</.test(String(c)) ? "" : /^(ja|zh)/.test(LANG) ? `（${c}）` : ` (${c})`);
+  // CHG-0030: what F5.17 §5 reads from RUN-0019's tables; every figure is recomputed by the generator from the evaluation
+  const CAMP = () => (REP && REP.campaign && REP.campaign.findings ? REP.campaign : null);
+  const sgnL = (v, d = 2) => (v == null ? "—" : `${v > 0 ? "+" : v < 0 ? "−" : ""}${numL(Math.abs(v), d)}`);
+  const ciL = (ci, d = 2) => (ci ? `[${sgnL(ci[0], d)}; ${sgnL(ci[1], d)}]` : "—");
+  const vsP01 = (r) => { const M = REP.items[r].metrics; return `${r} ${sgnL(M.vs_p01.pp)} pp ${ciL(M.vs_p01.ci)}`; };
+  function campItems(sid, id) {
+    const Cp = CAMP(), F = Cp.findings, L = [];
+    const acc = () => {
+      L.push(T("camp_acc", numL(F.acc_min, 2), numL(F.acc_max, 2)));
+      if (F.above.length) L.push(T("camp_above", F.above.map(vsP01).join(" · ")));
+      if (F.below_excl.length) L.push(T("camp_below", F.below_excl.map(vsP01).join(" · ")));
+    };
+    const rep = () => { const M = REP.items[id].metrics; L.push(T("camp_rep", id, numL(M.accept_all.mean, 3), sgnL(M.vs_p01.pp), sgnL(M.vs_p01.ci[0]), sgnL(M.vs_p01.ci[1]))); };
+    const sel = () => { L.push(T("camp_sel", F.ci_excl, F.ci_total)); L.push(T("camp_auroc", numL(F.auroc_min, 2), numL(F.auroc_max, 2))); };
+    const conv = () => {
+      const nc = REP.order.filter((r) => F.not_converged[r]);
+      const parts = nc.map((r) => { const U = REP.items[r].convergence; return T("camp_conv_item", r, F.not_converged[r], U.length, U.filter((u) => u.converged === false).map((u) => `b${u.block} s${u.seed}`).join(", ")); });
+      const again = nc.filter((r) => REP.items[r].convergence.some((u) => u.block === 1 && u.seed === 72 && u.converged === false)).map((r) => T("camp_conv_repeat", r));
+      L.push(T("camp_conv", F.max_iter.join(", "), [...parts, ...again, nc.length < REP.order.length ? T("camp_conv_rest") : null].filter(Boolean).join("; ")));
+    };
+    const ci = () => L.push(T("camp_ci", intL(Cp.draws), Cp.sessions));
+    if (sid === "cmp") { acc(); conv(); sel(); ci(); }
+    else if (sid === "p10" || sid === "r2") { rep(); acc(); ci(); }
+    else if (sid === "t4") conv();
+    else if (sid === "r5") { sel(); ci(); }
+    return L;
+  }
+  function campaignNote(sid) {
+    if (!CAMP()) return null;
+    const items = campItems(sid, state.rep);
+    return items.length ? add(h("div", { class: "camp-note", role: "note", translate: "no", "data-camp": sid }),
+      add(h("div", { class: "camp-head" }), tn("b", {}, T("camp_title")), helpBtn("prelim")), add(h("ul", { class: "camp-list" }), items.map((x) => tn("li", {}, x)))) : null;
   }
   // ------------------------------------------------------------------ elements of the study (CHG-0026)
   // Five thematic tabs below the flow diagram: each element explained on its own terms, outside the order of execution.
@@ -2918,13 +2956,18 @@
     sec.appendChild(add(h("div", { class: "sec-head" }), tn("h2", {}, T("cmp_title")), helpBtn("cmp")));
     sec.appendChild(tn("p", { class: "summary" }, T("cmp_lead")));
     sec.appendChild(prelimNote());
-    const head = [T("h_rep"), T("m_status"), T("m_n"), T("m_dims"), T("m_accept_all"), T("m_half"), T("m_dev"), T("m_minutes")];
+    const head = [T("h_rep"), T("m_status"), T("m_runs"), T("m_dims"), T("m_accept_all"), T("m_vs_p01"), T("m_half"), T("m_dev"), T("m_nconv"), T("m_auroc"), T("m_minutes")];
+    const F = CAMP() ? REP.campaign.findings : null;
     const rows = ids.map((id) => {
-      const it = REP.items[id], M = it.metrics;
+      const it = REP.items[id], M = it.metrics, V = it.variants || {};
+      const au = (inp) => (V[inp] ? numL(V[inp].auroc.mean, 3) : "—");
       const tr = add(h("tr", { "data-rep": id, tabindex: "0", class: "cmp-row" }),
         add(h("td"), tn("span", { class: "rep-chip", style: `--c:${repColor(id)}` }, id), tn("span", { class: "cmp-name" }, ` ${repName(id)}`)),
-        tn("td", {}, statusTxt(it)), tn("td", {}, String(M.accept_all.n)), tn("td", {}, intL(it.dims_out)), tn("td", {}, statTxt(M.accept_all)),
-        tn("td", {}, statTxt(M.half_coverage)), tn("td", {}, statTxt(M.dev_spearman, (v) => numL(v, 3))), tn("td", {}, statTxt(M.minutes, (v) => numL(v, 1))));
+        tn("td", {}, statusTxt(it)), tn("td", {}, String(it.runs.length)), tn("td", {}, intL(it.dims_out)), tn("td", {}, statTxt(M.accept_all)),
+        tn("td", { class: M.vs_p01 && (M.vs_p01.ci[0] > 0 || M.vs_p01.ci[1] < 0) ? "excl" : null }, M.vs_p01 ? `${sgnL(M.vs_p01.pp)} ${ciL(M.vs_p01.ci)}` : "—"),
+        tn("td", {}, statTxt(M.half_coverage)), tn("td", {}, statTxt(M.dev_spearman, (v) => numL(v, 3))),
+        tn("td", { class: F && F.not_converged[id] ? "warn" : null }, F ? `${F.not_converged[id]} / ${it.runs.length}` : "—"),
+        tn("td", {}, `${au("representation")} · ${au("summaries")}`), tn("td", {}, statTxt(M.minutes, (v) => numL(v, 1))));
       tr.addEventListener("click", () => openRep(id));
       tr.addEventListener("keydown", (e) => { if (e.key === "Enter") openRep(id); });
       return tr;
@@ -2932,12 +2975,29 @@
     sec.appendChild(add(h("section", { class: "rv-sec" }), add(h("div", { class: "sec-head" }), tn("h3", {}, T("cmp_table")), helpBtn("cmp_table")),
       add(h("div", { class: "table-wrap cmp-table" }), add(h("table"), add(h("thead"), add(h("tr"), head.map((x) => tn("th", {}, x)))), add(h("tbody"), rows))),
       tn("p", { class: "legend small" }, T("mean_sd_note"))));
+    { const cn = campaignNote("cmp"); if (cn) sec.appendChild(add(h("section", { class: "rv-sec camp-find" }), add(h("div", { class: "sec-head" }), tn("h3", {}, T("cmp_find_title")), helpBtn("prelim")), cn)); }
     sec.appendChild(add(h("div", { class: "cmp-charts" }),
       chartFigure(T("curve_title"), "cmp_curve", (w) => curveChart(ids, null, w), [repLegend(ids)]),
       chartFigure(T("bars_title"), "m_accept_all", (w) => barsChart(ids, w)),
       add(h("figure", { class: "chart", translate: "no" }), add(h("figcaption", { class: "chart-title" }), tn("span", {}, T("cost_title")), helpBtn("cmp_cost")), costBars(ids))));
+    if (CAMP()) sec.appendChild(deltaTables(ids));
     const rd = refsDrawer(XREFS.cmp, "cmp");
     if (rd) sec.appendChild(rd);
+  }
+  function deltaTables(ids) { // CHG-0030: ΔAcc per cut, both filter inputs × own network and P01's network (F5.17 §5.3)
+    const kids = [];
+    for (const inp of ["representation", "summaries"]) for (const net of ["own", "fixed"]) {
+      const cuts = REP.items[ids[0]].variants[inp].cuts.filter((c) => c.cut < 9);
+      const rows = ids.map((id) => ({ attrs: { "data-rep": id }, cells: [tn("span", { class: "rep-chip", style: `--c:${repColor(id)}` }, id),
+        ...REP.items[id].variants[inp].cuts.filter((c) => c.cut < 9).map((c) => {
+          const v = net === "own" ? c.delta : c.fixed, ci = net === "own" ? c.ci : c.fixed_ci, ex = ci[0] > 0 || ci[1] < 0;
+          return tn("span", { class: `dcell${ex ? " excl" : ""}`, title: ciL(ci), "data-excl": ex ? "1" : null }, `${sgnL(v)}${ex ? " ‡" : ""} (${numL(c.rejected_pct, 0)} %)`);
+        })] }));
+      kids.push(tn("h4", { class: "delta-h" }, `${T(`cmp_delta_in_${inp}`)} · ${T(`cmp_delta_${net}`)}`),
+        tTable([T("h_rep"), ...cuts.map((c) => `${T("h_cut")} ${c.cut}`)], rows, `delta-table delta-${inp}-${net}`));
+    }
+    kids.push(tn("p", { class: "legend small" }, T("cmp_delta_legend")));
+    return drawer("delta-drawer", T("cmp_delta_title"), T("cmp_delta_hint"), "cmp_curve", kids);
   }
   // ------------------------------------------------------------------ the representation as the pipeline's global state (DEC-0085)
   // P01 shows RUN-0004, the full benchmark (9 models × 8 outer blocks × 3 seeds). Any other representation shows, inside
@@ -2969,7 +3029,6 @@
   function batTag(st) {
     if (batMode(st.id) !== "shared") return null;
     const kids = [tn("span", { class: "rep-chip", style: `--c:${repColor(state.rep)}` }, state.rep), tn("span", {}, T(st.block === "carga" ? "bat_shared_load" : "bat_shared_pre", state.rep))];
-    if (["p4", "p5", "p6"].includes(st.id)) kids.push(tn("span", { class: "muted" }, T("bat_block1_only")));
     return add(h("div", { class: "bat-tag", role: "note", translate: "no" }), kids);
   }
   function batLead(sid, mode) {
@@ -3030,9 +3089,10 @@
   function metricsBlock(it) {
     const M = it.metrics;
     const tile = (lab, val, helpKey) => withHelp(add(h("div", { class: "stat", translate: "no" }), tn("b", {}, val), tn("span", {}, lab)), helpKey);
-    return [add(h("div", { class: "stats" }), tile(T("m_accept_all"), statTxt(M.accept_all), "m_accept_all"), tile(T("m_half"), statTxt(M.half_coverage), "m_half"),
+    return [add(h("div", { class: "stats" }), tile(T("m_accept_all"), statTxt(M.accept_all), "m_accept_all"),
+        tile(T("m_vs_p01"), M.vs_p01 ? `${sgnL(M.vs_p01.pp)} ${ciL(M.vs_p01.ci)}` : "—", "cmp_table"), tile(T("m_half"), statTxt(M.half_coverage), "m_half"),
         tile(T("m_dev"), statTxt(M.dev_spearman, (v) => numL(v, 3)), "m_dev"), tile(T("m_dims"), intL(it.dims_out), "m_dims"),
-        tile(T("m_minutes"), statTxt(M.minutes, (v) => numL(v, 1)), "m_minutes"), tile(T("m_n"), String(M.accept_all.n), "cmp_table")),
+        tile(T("m_minutes"), statTxt(M.minutes, (v) => numL(v, 1)), "m_minutes"), tile(T("m_n"), String(it.runs.length), "cmp_table")),
       tn("p", { class: "legend small" }, T("mean_sd_note")),
       chartFigure(T("curve_title"), "cmp_curve", (w) => curveChart(REP.order, it.id, w), [repLegend(REP.order)])];
   }
@@ -3051,37 +3111,40 @@
       tn("p", { class: "legend small" }, T("bat_units_legend", it.seeds.join(" · "), (REP.authorised_blocks || []).join(", ")))];
   }
   function fitTable(it) {
-    return tTable([T("h_seed"), T("h_record"), T("h_source"), T("h_iter"), T("h_conv"), T("h_ntrain"), T("h_dims")], it.runs.map((r) => {
+    return tTable([T("h_block"), T("h_seed"), T("h_record"), T("h_source"), T("h_iter"), T("h_conv"), T("h_ntrain"), T("h_dims")], it.runs.map((r) => {
       const c = r.clf || {}, f = c.refit;
       const src = c.source === "archived" ? `${T("bat_archived", c.unit || "mlp")}${f ? ` · ${T("bat_refit")}` : ""}` : T("bat_fitted");
       const it_ = f ? `${f.n_iter} / ${f.max_iter}` : c.n_iter != null ? `${c.n_iter} / ${c.max_iter}` : "—";
       const conv = f ? f.converged : c.converged;
-      return { attrs: { "data-seed": String(r.seed) }, cells: [String(r.seed), r.record || "—", src, it_, conv == null ? "—" : yesNo(conv), c.n_train != null ? intL(c.n_train) : "—", intL(c.input_dims || it.dims_out)] };
+      return { attrs: { "data-block": String(r.block), "data-seed": String(r.seed), class: conv === false ? "nc" : null }, cells: [String(r.block), String(r.seed), r.record || "—", src, it_, conv == null ? "—" : yesNo(conv), c.n_train != null ? intL(c.n_train) : "—", intL(c.input_dims || it.dims_out)] };
     }), "bat-fit");
   }
   function predTable(it) {
     const S = it.sample || { labels: [] };
     const rows = [];
-    it.runs.forEach((r) => (r.predictions ? r.predictions.rows : []).forEach((p, k) => rows.push({ attrs: { "data-seed": String(r.seed), "data-trial": p.trial },
-      cells: [String(r.seed), p.trial, S.labels[k] || "—", p.predicted, numL(p.p_left_button, 4), numL(p.p_right_button, 4)] })));
-    return tTable([T("h_seed"), T("trial"), T("h_true"), T("h_pred"), "p(left_button)", "p(right_button)"], rows, "bat-pred");
+    it.runs.forEach((r) => (r.predictions ? r.predictions.rows : []).forEach((p, k) => rows.push({ attrs: { "data-block": String(r.block), "data-seed": String(r.seed), "data-trial": p.trial },
+      cells: [String(r.block), String(r.seed), p.trial, S.labels[k] || "—", p.predicted, numL(p.p_left_button, 4), numL(p.p_right_button, 4)] })));
+    return add(h("div", { class: "bat-pred-wrap" }), tTable([T("h_block"), T("h_seed"), T("trial"), T("h_true"), T("h_pred"), "p(left_button)", "p(right_button)"], rows, "bat-pred"),
+      tn("p", { class: "legend small" }, T("bat_pred_block1")));
   }
   function predFileTable(it) {
-    return tTable([T("h_seed"), T("h_record"), T("h_source"), T("h_rows"), "SHA-256"], it.runs.map((r) => {
-      const p = r.predictions || {};
-      return [String(r.seed), r.record || "—", p.source === "archived" ? T("bat_archived", (r.clf || {}).unit || "mlp") : T("bat_fitted"), intL(p.n), tn("code", {}, short(p.sha256))];
-    }), "bat-predfile");
+    return add(h("div", { class: "bat-pred-wrap" }), tTable([T("h_block"), T("h_seed"), T("h_record"), T("h_source"), T("h_rows"), "SHA-256"], it.runs.filter((r) => r.predictions).map((r) => {
+      const p = r.predictions;
+      return { attrs: { "data-block": String(r.block), "data-seed": String(r.seed) }, cells: [String(r.block), String(r.seed), r.record || "—", p.source === "archived" ? T("bat_archived", (r.clf || {}).unit || "mlp") : T("bat_fitted"), intL(p.n), tn("code", {}, short(p.sha256))] };
+    }), "bat-predfile"), tn("p", { class: "legend small" }, T("bat_pred_block1")));
   }
   function labelsTable(it) {
-    return tTable([T("h_seed"), T("h_record"), T("h_n_test"), T("h_missing"), T("h_equal")], it.runs.map((r) => {
+    return tTable([T("h_block"), T("h_seed"), T("h_record"), T("h_n_test"), T("h_missing"), T("h_equal")], it.runs.map((r) => {
       const L = r.labels || {};
-      return [String(r.seed), r.record || "—", intL(L.n_test), intL(L.n_missing), yesNo(L.equal_to_fold)];
+      return { attrs: { "data-block": String(r.block), "data-seed": String(r.seed) }, cells: [String(r.block), String(r.seed), r.record || "—", intL(L.n_test), intL(L.n_missing), yesNo(L.equal_to_fold)] };
     }), "bat-labels");
   }
   function accTable(it) {
-    const rows = it.runs.map((r) => ({ attrs: { "data-seed": String(r.seed) }, cells: [String(r.seed), r.record || "—", r.run_id, pct(r.accept_all)] }));
-    rows.push({ attrs: { class: "mean-row" }, cells: [T("bat_mean"), "", `n = ${it.metrics.accept_all.n}`, statTxt(it.metrics.accept_all)] });
-    return tTable([T("h_seed"), T("h_record"), T("h_run"), T("m_accept_all")], rows, "bat-acc");
+    const rows = it.runs.map((r) => ({ attrs: { "data-block": String(r.block), "data-seed": String(r.seed) }, cells: [String(r.block), String(r.seed), r.record || "—", r.run_id, pct(r.accept_all)] }));
+    const M = it.metrics;
+    if (M.blocks_accept_all) rows.push({ attrs: { class: "mean-row", "data-mean": "runs" }, cells: [T("bat_mean"), "", "", T("bat_acc_runs", M.blocks_accept_all.n), statTxt(M.blocks_accept_all)] });
+    rows.push({ attrs: { class: "mean-row", "data-mean": "pooled" }, cells: [T("bat_mean"), "", "", T("bat_acc_pooled"), statTxt(M.accept_all)] });
+    return tTable([T("h_block"), T("h_seed"), T("h_record"), T("h_run"), T("m_accept_all")], rows, "bat-acc");
   }
   function innerTable(it) {
     return tTable([T("h_fold"), T("h_fit_sessions"), T("h_n_fit"), T("h_scored"), T("h_n_scored")],
@@ -3089,7 +3152,8 @@
   }
   function filesTable(it) {
     const names = [...new Set(it.runs.flatMap((r) => Object.keys(r.files || {})))];
-    return tTable([T("h_seed"), T("h_record"), ...names], it.runs.map((r) => [String(r.seed), r.record || "—", ...names.map((n) => tn("code", {}, short((r.files || {})[n])))]), "bat-files");
+    return tTable([T("h_block"), T("h_seed"), T("h_record"), ...names], it.runs.map((r) => ({ attrs: { "data-block": String(r.block), "data-seed": String(r.seed) },
+      cells: [String(r.block), String(r.seed), r.record || "—", ...names.map((n) => tn("code", {}, short((r.files || {})[n])))] })), "bat-files");
   }
   // ---- the model schema of a battery representation: same diagram, its real input dimension and roles
   function groupLike(n, sep) { const s = String(Math.round(n)); return sep ? s.replace(/\B(?=(\d{3})+(?!\d))/g, sep) : s; }
@@ -3127,7 +3191,7 @@
       if (p.id === "h1" && p.data) p.data.weights = (d + 1) * hid;
       if (p.id === "opt" && p.data) p.data.total = d * hid + hid + hid + 1;
       if (p.id === "out") {
-        const run = it.runs.find((r) => r.seed === 72) || it.runs[0], first = run && run.predictions ? run.predictions.rows[0] : null;
+        const run = it.runs.find((r) => r.block === 1 && r.seed === 72 && r.predictions) || it.runs.find((r) => r.predictions), first = run && run.predictions ? run.predictions.rows[0] : null;
         if (first) {
           const pr = [first.p_left_button, first.p_right_button];
           p.data = { ...(p.data || {}), example: { trial: `#${String(first.trial).split("#").pop()}`, predicted: first.predicted, p: pr, classes: ["left_button", "right_button"] } };
@@ -3208,6 +3272,7 @@
         it.experimental ? tn("span", { class: "tag exp" }, T("experimental")) : null, helpBtn("rep_selector")),
       tn("p", {}, repBody(id))));
     if (!isBattery()) box.appendChild(add(h("div", { class: "bat-tag", role: "note", translate: "no" }), tn("span", {}, T("p10_p01_note")), goStep("t3", T("p10_go_t3"))));
+    { const cn = campaignNote("p10"); if (cn) box.appendChild(cn); } // CHG-0030
     box.appendChild(rvSection(T("sec_input"), "rep_input", [tn("p", {}, T("input_body", it.dims_in[0], it.dims_in[1], intL(it.fitted_on.n), intL(it.n_test)))]));
     box.appendChild(rvSection(T("sec_steps"), "rep_steps", stepsList(it)));
     { const wa = windowAnim(); if (wa) box.appendChild(rvSection(T("win_title"), "win_anim", [wa])); }
@@ -4160,12 +4225,14 @@
           expect($("#detail").dataset.bat === "replaced" && !!$(`#detail [data-goto="${BAT_STEP}"]`), `${id}: t3 replaced by the representation step`);
           for (const x of ["t6", "t8", "r3", "r5"]) { selectStep(x); flush(); expect($("#detail").dataset.bat === "notrun" && !!$("#detail .bat-lead.notrun") && !!$("#detail .r4-ref"), `${id}: ${x} not run in the battery`); }
           selectStep("t5"); flush();
-          expect($$("#detail .bat-fit tbody tr").length === it.runs.length, `${id}: t5 one fit row per run`);
+          expect($$("#detail .bat-fit tbody tr").length === it.runs.length && $$("#detail .bat-fit tbody tr.nc").length === REP.campaign.findings.not_converged[id],
+            `${id}: t5 one fit row per run, ${REP.campaign.findings.not_converged[id]} marked as not converged`);
           selectStep("t7"); flush();
-          const nPred = it.runs.length * (S ? S.trials.length : 0);
-          expect($$("#detail .bat-pred tbody tr").length === nPred && nPred > 0, `${id}: t7 predictions of the sample trials (${nPred})`);
+          const pr = it.runs.filter((r) => r.predictions), nPred = pr.length * (S ? S.trials.length : 0);
+          expect(pr.length === it.seeds.length && pr.every((r) => r.block === 1) && $$("#detail .bat-pred tbody tr").length === nPred && nPred > 0 &&
+            $$('#detail .bat-pred tbody tr:not([data-block="1"])').length === 0, `${id}: t7 predictions of the sample trials, block-1 runs only (${nPred})`);
           selectStep("t9"); flush();
-          expect($$("#detail .bat-predfile tbody tr").length === it.runs.length && $$("#detail .bat-pred tbody tr").length === nPred, `${id}: t9 file and rows`);
+          expect($$("#detail .bat-predfile tbody tr").length === pr.length && $$("#detail .bat-pred tbody tr").length === nPred, `${id}: t9 file and rows`);
         }
         // blocks 4 and 5: only the metrics each run computed, the preliminary label, the comparison one click away
         for (const x of ["v1", "v2", "v3", "v4", "v5", "r1", "r2", "r3", "r4", "r5", "r6"]) {
@@ -4179,7 +4246,8 @@
         }
         if (bat) {
           selectStep("v3"); flush();
-          expect($$("#detail .bat-acc tbody tr").length === it.runs.length + 1 && $("#detail .bat-acc .mean-row").textContent.includes("±") === (it.metrics.accept_all.n >= 2), `${id}: v3 accept-all per run, mean ± SD only with n >= 2`);
+          expect($$("#detail .bat-acc tbody tr").length === it.runs.length + 2 && $('#detail .bat-acc [data-mean="pooled"]').textContent.includes(statTxt(it.metrics.accept_all)) &&
+            $('#detail .bat-acc [data-mean="runs"]').textContent.includes(statTxt(it.metrics.blocks_accept_all)), `${id}: v3 accept-all of the ${it.runs.length} runs, their mean and the pooled one per seed`);
           selectStep("r2"); flush();
           expect(!!$(`#detail svg.cmp-curve .cgroup[data-rep="${id}"]:not(.dim)`), `${id}: r2 curve with ${id} in focus`);
           openBlock("res"); flush();
@@ -4195,11 +4263,41 @@
       click($("#map [data-open-cmp]"), "comparison button"); flush();
       const v = $("#rep-view");
       expect(v.dataset.view === "cmp" && writeHash.last.includes("v=cmp"), "comparison: view and hash");
-      expect($$(".cmp-table tbody tr", v).length === REP.order.length && !!$(".prelim", v), "comparison: one row per representation and the preliminary label");
+      expect($$(".cmp-table tbody tr", v).length === REP.order.length && !!$(".prelim", v), "comparison: one row per representation and the campaign label");
+      { // CHG-0030: RUN-0019's 144 runs and its evaluation (F5.17 §5)
+        const Cp = REP.campaign, F = Cp.findings;
+        expect(Cp.n_runs === 144 && REP.order.every((id) => REP.items[id].runs.length === Cp.per_rep &&
+          new Set(REP.items[id].runs.map((r) => `${r.block}/${r.seed}`)).size === Cp.per_rep), "comparison: 6 × 24 runs, one per block × seed");
+        REP.order.forEach((id) => {
+          const row = $(`.cmp-table tr[data-rep="${id}"]`, v).children, M = REP.items[id].metrics;
+          expect(row[2].textContent === String(Cp.per_rep) && row[5].textContent.startsWith(sgnL(M.vs_p01.pp)) && row[5].textContent.includes(ciL(M.vs_p01.ci)) &&
+            row[8].textContent === `${F.not_converged[id]} / ${Cp.per_rep}`, `comparison: ${id}: runs, difference to P01 with its interval, MLP not converged`);
+        });
+        const note = $(".camp-find .camp-note", v), nt = note ? note.textContent : "";
+        expect(!!note && nt.includes(numL(F.acc_min, 2)) && nt.includes(numL(F.acc_max, 2)) && F.above.every((r) => nt.includes(vsP01(r))) && F.below_excl.every((r) => nt.includes(vsP01(r))) &&
+          nt.includes(T("camp_sel", F.ci_excl, F.ci_total)) && nt.includes(numL(F.auroc_min, 2)) && REP.order.every((r) => !F.not_converged[r] || nt.includes(T("camp_conv_item", r, F.not_converged[r], Cp.per_rep, "").slice(0, -2))),
+          "comparison: F5.17 §5's observations (accuracy range, P01 differences, ΔAcc intervals, AUROC, convergence)");
+        const dt = $$(".delta-drawer .delta-table", v);
+        expect(dt.length === 4 && dt.every((x) => $$("tbody tr", x).length === REP.order.length && $$("tbody tr", x).every((r) => $$(".dcell", r).length === 9)) &&
+          $$('.delta-drawer .dcell[data-excl="1"]', v).length === F.ci_excl && F.ci_total === 4 * REP.order.length * 9,
+          `comparison: ΔAcc tables, ${$$('.delta-drawer .dcell[data-excl="1"]', v).length} of ${F.ci_total} intervals exclude 0 (expected ${F.ci_excl})`);
+        const keep = state.rep;
+        for (const id of [REP.order[0], "P19"]) {
+          state.rep = id;
+          for (const sid of ["p10", "t4", "r2", "r5"]) {
+            selectStep(sid); flush();
+            const cn = $(`#detail .camp-note[data-camp="${sid}"]`), ct = cn ? cn.textContent : "";
+            const want = { p10: [numL(F.acc_min, 2), REP.items[id].metrics.vs_p01 ? sgnL(REP.items[id].metrics.vs_p01.pp) : ""], r2: [numL(F.acc_max, 2)],
+              t4: ["P12", "P19", String(F.not_converged.P19), String(F.max_iter[0]), T("camp_conv_repeat", "P19")], r5: [String(F.ci_excl), String(F.ci_total), numL(F.auroc_max, 2)] }[sid];
+            expect(!!cn && want.every((w) => ct.includes(w)), `${id}: ${sid} shows the campaign's note (${want.join(" · ")})`);
+          }
+        }
+        state.rep = keep; openCmp(); flush();
+      }
       expect($$("svg.cmp-curve .cgroup", v).length === REP.order.length && $$("svg.cmp-bars .bgroup", v).length === REP.order.length && $$(".cost-row", v).length === REP.order.length, "comparison: curve, bars and cost per representation");
       REP.order.forEach((id) => {
         const m = REP.items[id].metrics.accept_all, cell = $(`.cmp-table tr[data-rep="${id}"]`, v).children[4].textContent;
-        expect((m.n >= 2) === cell.includes("±"), `comparison: ${id} shows mean ± SD only with n >= 2 (n = ${m.n}, «${cell}»)`);
+        expect(m.n === 3 && cell === statTxt(m), `comparison: ${id} shows the mean ± SD of the 3 seeds («${cell}»)`);
       });
       expect($$(".ref-card", v).length === (XREFS.cmp || []).length, "comparison: bibliography");
       counts2.bib_cards += $$(".ref-card", v).length;

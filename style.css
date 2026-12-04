@@ -1113,3 +1113,11 @@ details.drawer.in-tab > .dr-inner { padding: 0; }
 .ref-gap b { color: var(--warn); }
 /* CHG-0029: one discreet line under the engraving says its four markers open */
 .hs-hint { margin: 2px 0 4px; font-size: .8rem; font-style: italic; color: var(--muted); }
+/* CHG-0030: the RUN-0019 campaign: F5.17 §5's notes, ΔAcc tables, MLP that did not converge */
+.camp-note { margin: 8px 0 10px; padding: 8px 12px; border: 1px solid var(--line); border-left: 3px solid var(--accent); border-radius: 3px; background-color: var(--surface-2); font-size: .9rem; }
+.camp-head { display: flex; align-items: center; gap: 6px; margin-bottom: 4px; }
+.camp-list { margin: 0; padding-left: 1.2em; display: grid; gap: 3px; }
+.delta-h { margin: 12px 0 4px; font-size: .9rem; }
+.delta-table td { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.dcell.excl, .cmp-table td.excl { font-weight: 600; color: var(--text); text-decoration: underline; text-decoration-color: var(--glow); }
+.cmp-table td.warn, .bat-fit tr.nc td { color: var(--warn); }
