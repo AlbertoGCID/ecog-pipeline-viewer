@@ -15,7 +15,7 @@
   const blockOf = Object.fromEntries(D.blocks.map((b) => [b.id, b]));
   const ORDER = D.blocks.flatMap((b) => b.paths.flatMap((p) => p.steps));
   const KIND = { caller: "Lo llama", delegate: "Delega en", config: "Configuración", input: "Recibe de una etapa anterior", output: "Produce" };
-  const state = { block: null, step: null, route: null, ri: 0, debug: false, view: null, rep: null, elem: null, hs: null };
+  const state = { block: null, step: null, route: null, ri: 0, debug: false, view: null, rep: null, elem: null, hs: null, back: null, lastTour: null, lastElem: null };
   const mounted = []; // charts to redraw on resize
   const SVGNS = "http://www.w3.org/2000/svg";
 
@@ -353,9 +353,16 @@
     c.appendChild(tn("div", { class: "ref-ok" }, `✓ ${T("biblio_verified")}`));
     return c;
   }
-  function refsDrawer(list) {
-    if (!list || !list.length) return null;
-    return drawer("refs-drawer", T("biblio_title_n", list.length), T("biblio_hint", list.length), "refs", [add(h("div", { class: "refs", translate: "no" }), list.map(refCard))],
+  // CHG-0029: a decision with no literal source in the corpus is said so ([[gap]] of references.toml), next to the quotes
+  const GAPS = D.gaps || {};
+  function refsDrawer(list, target) {
+    const n = (list || []).length, gaps = (target && GAPS[target]) || [];
+    if (!n && !gaps.length) return null;
+    const kids = [];
+    if (gaps.length) kids.push(add(h("div", { class: "ref-gaps", translate: "no" }),
+      gaps.map((g) => add(h("p", { class: "ref-gap", "data-gap": g.id }), tn("b", {}, `${T("biblio_gap")}: `), tn("span", {}, pick(g.text))))));
+    if (n) kids.push(add(h("div", { class: "refs", translate: "no" }), list.map(refCard)));
+    return drawer("refs-drawer", n ? T("biblio_title_n", n) : T("biblio_gap_title"), n ? T("biblio_hint", n) : T("biblio_gap_hint"), "refs", kids,
       '<span class="dr-icon" aria-hidden="true">❝</span>');
   }
 
@@ -1867,8 +1874,9 @@
     svg.appendChild(defs);
     lanes.forEach((l, li) => {
       if (li) svg.appendChild(s("line", { x1: 0, x2: W, y1: l.y - laneGap / 2, y2: l.y - laneGap / 2, class: "lane-sep" }));
-      if (narrow) svg.appendChild(s("text", { x: 2, y: l.y + 14, class: "lane-title" }, `${li + 1} · ${l.p.title}`));
-      else wrap(l.p.title, 24, 2).forEach((t, j) => svg.appendChild(s("text", { x: 0, y: l.y + nh / 2 + 5 + (j - 0.5 * (Math.min(2, wrap(l.p.title, 24, 2).length) - 1)) * 16, class: "lane-title" }, (j ? "" : `${li + 1} · `) + t)));
+      const lt = "lane-title" + (l.p.steps.includes(state.step) ? " current" : ""); // the same path is marked in the step groups above
+      if (narrow) svg.appendChild(s("text", { x: 2, y: l.y + 14, class: lt, "data-path": li }, `${li + 1} · ${l.p.title}`));
+      else wrap(l.p.title, 24, 2).forEach((t, j) => svg.appendChild(s("text", { x: 0, y: l.y + nh / 2 + 5 + (j - 0.5 * (Math.min(2, wrap(l.p.title, 24, 2).length) - 1)) * 16, class: lt, "data-path": li }, (j ? "" : `${li + 1} · `) + t)));
     });
     // in-lane arrows
     b.paths.forEach((p) => p.steps.forEach((sid, k) => {
@@ -1913,9 +1921,11 @@
       if (sid === BAT_STEP && REP) { const it = REP.items[state.rep]; g.appendChild(s("text", { x: P.x + 10, y: P.y + P.h - 8, class: "nrep", translate: "no" }, `${state.rep} · (N, ${it.dims_in.join(", ")}) → (N, ${it.dims_out})`)); }
       g.addEventListener("click", () => selectStep(sid));
       g.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); selectStep(sid); } });
-      g.addEventListener("pointerenter", () => lightEdges(sid, true));
-      g.addEventListener("pointerleave", () => lightEdges(state.step, true));
-      g.addEventListener("focus", () => lightEdges(sid, true));
+      const chip = (on) => $$(`#map .sc[data-step="${sid}"]`).forEach((x) => x.classList.toggle("hl", on));
+      g.addEventListener("pointerenter", () => { lightEdges(sid, true); chip(true); });
+      g.addEventListener("pointerleave", () => { lightEdges(state.step, true); chip(false); });
+      g.addEventListener("focus", () => { lightEdges(sid, true); chip(true); });
+      g.addEventListener("blur", () => chip(false));
       svg.appendChild(g);
     }
     if (state.step) lightEdges(state.step, true);
@@ -1926,7 +1936,8 @@
   function renderMap() {
     const map = $("#map");
     map.innerHTML = "";
-    map.className = "map" + (state.block ? " expanded" : " overview");
+    map.className = "map" + (state.block ? " expanded" : state.elem ? " synth" : " overview");
+    if (state.elem) { if (D.elements) map.appendChild(elemPanel()); return; } // mode 2: one sheet of the elements of the study
     if (!state.block) {
       map.appendChild(add(h("div", { class: "sec-head", translate: "no" }), tn("h2", {}, T("pipeline_title")), helpBtn("flow")));
       map.appendChild(tn("p", { class: "legend" }, T("pipeline_legend")));
@@ -1935,37 +1946,38 @@
       const entry = { host, draw: () => renderFlow(host) };
       mounted.push(entry);
       requestAnimationFrame(() => { host.innerHTML = ""; host.appendChild(renderFlow(host)); });
-      if (D.elements) map.appendChild(elemPanel());
+      add(map, tourBar());
       return;
     }
-    const strip = h("div", { class: "strip", role: "tablist", "aria-label": "Bloques" });
-    D.blocks.forEach((b, i) => {
-      strip.appendChild(h("button", { class: "pill" + (b.id === state.block ? " current" : ""), type: "button", role: "tab", "aria-selected": String(b.id === state.block), "data-block": b.id,
-        on: { click: () => (state.block === b.id && !state.step ? overview() : openBlock(b.id)) } }, `<span class="bn">${i + 1}</span>${esc(b.title)}`));
-      if (i < D.blocks.length - 1) strip.appendChild(h("span", { class: "pill-arrow", "aria-hidden": "true" }, "›"));
-    });
     const b = blockOf[state.block], bi = D.blocks.indexOf(b), k = counts(b);
-    // CHG-0027: the blocks and the steps of the open block stay at the top while the step is read
-    const steps = h("div", { class: "stepchips", role: "toolbar", "aria-label": "Pasos" });
+    // CHG-0028: the steps of the open block, grouped by path in labelled boxes and in step with the lanes below;
+    // they stay at the top, under the navigation bar, while a step is read
+    const groups = h("div", { class: "stepgroups", role: "toolbar", "aria-label": T("sg_label"), translate: "no" });
+    const hl = (sid, on) => $$(`#map [data-step="${sid}"]`).forEach((x) => x.classList.toggle("hl", on));
     b.paths.forEach((pa, pi) => {
-      if (pi) steps.appendChild(h("span", { class: "sc-sep", "aria-hidden": "true" }, "·"));
-      pa.steps.forEach((sid) => steps.appendChild(h("button", { type: "button", class: "sc" + (sid === state.step ? " current" : "") + (D.steps[sid].audit ? " sc-audit" : ""), "data-step": sid,
-        "aria-current": sid === state.step ? "step" : null, on: { click: () => selectStep(sid, { from: "chips" }) } }, esc(D.steps[sid].title))));
+      if (pi) groups.appendChild(h("span", { class: "sg-arrow", "aria-hidden": "true" }, "→"));
+      const row = h("div", { class: "sg-steps" });
+      pa.steps.forEach((sid) => {
+        const c = h("button", { type: "button", class: "sc" + (sid === state.step ? " current" : "") + (D.steps[sid].audit ? " sc-audit" : ""), "data-step": sid,
+          "aria-current": sid === state.step ? "step" : null, on: { click: () => selectStep(sid, { from: "chips" }), pointerenter: () => hl(sid, true), pointerleave: () => hl(sid, false), focus: () => hl(sid, true), blur: () => hl(sid, false) } });
+        c.textContent = trString(D.steps[sid].title);
+        row.appendChild(c);
+      });
+      groups.appendChild(add(h("div", { class: "sg" + (pa.steps.includes(state.step) ? " current" : ""), role: "group", "data-path": String(pi) }),
+        tn("span", { class: "sg-label" }, `${pi + 1} · ${trString(pa.title)}`), row));
     });
-    map.appendChild(add(h("div", { class: "stepbar" }), strip, steps));
+    map.appendChild(add(h("div", { class: "stepbar" }), groups));
     const exp = h("div", { class: "expansion", "data-block": b.id });
     exp.appendChild(add(h("div", { class: "exp-head" }),
       add(h("div"), h("h2", {}, `${bi + 1} · ${esc(b.title)}`), h("p", { class: "legend" }, md(b.blurb) + ` <span class="muted">· ${k.steps} pasos · ${k.audit} críticos · ✓ ${k.checks}</span>`)),
-      add(h("div", { class: "actions" }),
-        bi > 0 ? btn(`◀ ${esc(D.blocks[bi - 1].title)}`, () => openBlock(D.blocks[bi - 1].id)) : null,
-        bi < D.blocks.length - 1 ? btn(`${esc(D.blocks[bi + 1].title)} ▶`, () => openBlock(D.blocks[bi + 1].id)) : null,
-        btn("Vista general", overview, "btn btn-small btn-accent", { "data-overview": "1" }))));
+      tn("span", { class: "tour-pos", "data-tour": "pos" }, tourPos(tourIndex()))));
     if (REP && (isBattery() || b.id === "carga")) exp.appendChild(batBanner(b.id));
     if (REP && isBattery() && (b.id === "eval" || b.id === "res") && !state.step) exp.appendChild(prelimNote());
     if (REP && b.id === "res") exp.appendChild(add(h("div", { class: "res-cmp", translate: "no" }), btn(esc(T("res_cmp")), openCmp, "btn btn-small btn-accent", { "data-open-cmp": "1" })));
     const host = h("div", { class: "lanes-host" });
     exp.appendChild(withHelp(add(h("div", { class: "lanes-wrap" }), host), "lanes"));
     exp.appendChild(h("p", { class: "legend small" }, "Flechas continuas: orden dentro del camino. Discontinuas (al pasar el ratón o seleccionar): un paso recibe datos de otro camino."));
+    if (!state.step) add(exp, tourBar());
     map.appendChild(exp);
     const entry = { host, draw: () => renderLanes(b, host) };
     mounted.push(entry);
@@ -1975,7 +1987,7 @@
   // ------------------------------------------------------------------ integrity card (overview)
   function renderIntegrity() {
     const sec = $("#integrity");
-    sec.hidden = !!(state.block || state.debug || state.view);
+    sec.hidden = !!(state.block || state.debug || state.view || state.elem);
     if (sec.hidden) return;
     sec.innerHTML = "";
     const nChecks = Object.values(D.steps).reduce((a, x) => a + x.checks.length, 0);
@@ -2074,9 +2086,9 @@
     const mode = batMode(st.id), folded = mode === "battery" || mode === "replaced" || mode === "notrun";
     box.dataset.bat = mode;
     delete box.dataset.rep;
-    add(box, h("div", { class: "where-am-i" }, `${esc(blockOf[st.block].title)} › ${esc(st.path)}`), withHelp(h("h2", {}, esc(st.title)), "step"));
+    add(box, add(h("div", { class: "step-head" }), h("div", { class: "where-am-i" }, `${esc(blockOf[st.block].title)} › ${esc(st.path)}`), xlinks(st.id)), withHelp(h("h2", {}, esc(st.title)), "step"));
     const summary = h("p", { class: "summary" }, md(st.summary));
-    if (st.id === BAT_STEP && REP) { box.appendChild(summary); repStep(box); box.appendChild(stepNav(st)); return; }
+    if (st.id === BAT_STEP && REP) { box.appendChild(tourBar(true)); box.appendChild(summary); repStep(box); box.appendChild(tourBar()); return; }
     if (folded) box.appendChild(batLead(st.id, mode));
     else { box.appendChild(summary); const tag = batTag(st); if (tag) box.appendChild(tag); }
     const out = h("div", { class: "step-body" });
@@ -2147,7 +2159,7 @@
     }
     if (auditKids.length) out.appendChild(auditDrawer(auditKids));
     // 4. bibliographic support, in a drawer at the foot of the step (CHG-0026: also outside the folded RUN-0004 version)
-    const rd = refsDrawer(st.references);
+    const rd = refsDrawer(st.references, st.id);
     // CHG-0027: two columns: the visual canvas (visuals and media) and an inspector with tabs (summary, real values,
     // code, bibliography, audit); battery steps keep their panel on the left and RUN-0004's version in a tab
     const media0 = mediaFor(st.id).map(mediaBlock);
@@ -2168,27 +2180,22 @@
     VKEY = `${st.id}#insp`;
     const insp = inspector(st.id, panes);
     VKEY = null;
+    insp.prepend(tourBar(true)); // CHG-0028: the walk-through also in the inspector's head
     box.appendChild(add(h("div", { class: "step-grid" + (canvas.children.length ? "" : " single") }), canvas.children.length ? canvas : null, insp));
-    box.appendChild(stepNav(st));
-  }
-  function stepNav(st) {
-    const i = ORDER.indexOf(st.id);
-    return add(h("div", { class: "stepnav" }),
-      i > 0 ? btn(`◀ Antes se ejecuta: ${esc(D.steps[ORDER[i - 1]].title)}`, () => selectStep(ORDER[i - 1]), "btn btn-small", { "data-nav": "prev" }) : h("span"),
-      i < ORDER.length - 1 ? btn(`Después se ejecuta: ${esc(D.steps[ORDER[i + 1]].title)} ▶`, () => selectStep(ORDER[i + 1]), "btn btn-small", { "data-nav": "next" }) : h("span"));
+    box.appendChild(tourBar());
   }
 
   // ------------------------------------------------------------------ home page: scientific context (content.toml + Master Plan §5–§6)
   function renderHome() {
     const sec = $("#home");
-    sec.hidden = !!(state.block || state.debug || state.view);
+    sec.hidden = !!(state.block || state.debug || state.view || state.elem);
     $("#frontis").hidden = sec.hidden;
     sec.innerHTML = "";
     if (sec.hidden) { if ($("#hs-modal")) closeHs(true); state.hs = null; return; }
-    // CHG-0027: the context of the study opens from four hotspots on the engraving (and the same four pills), so the
-    // flow diagram and the tabs of the elements fit on the first screen
+    // CHG-0027: the context of the study opens from four hotspots on the engraving, so the flow diagram fits on the
+    // first screen; one discreet line under the engraving says the pins open (the row of pills went in CHG-0029)
     hsPins();
-    sec.appendChild(hsPills());
+    sec.appendChild(tn("p", { class: "hs-hint" }, T("hs_hint")));
     if (state.hs && $("#hs-modal")) openHs(state.hs, hsReturn); // a language change redraws the open card
   }
 
@@ -2204,15 +2211,19 @@
   // visual of a pipeline step reused as it is; the texts are curated in content.toml ([ui.el_*], four languages).
   const ELEMS = ["datos", "preprocesado", "representaciones", "modelos-ih", "metricas"];
   const ekey = (id) => id.replace(/-/g, "_");
-  function openElem(id, scroll = true) {
-    state.elem = id; state.block = null; state.step = null; state.debug = false; state.view = null; state.route = null;
+  function openElem(id, scroll = true, back = null, y) {
+    state.elem = id; state.block = null; state.step = null; state.debug = false; state.view = null; state.route = null; state.back = back;
     render();
-    if (scroll && !window.__selftest) { const p = $("#elems"); if (p && p.scrollIntoView) p.scrollIntoView({ block: "start" }); }
+    if (window.__selftest) return;
+    if (y !== undefined) window.scrollTo(0, y); // back from a step: where the reader left the sheet
+    else if (scroll) { const p = $("#elems"); if (p && p.scrollIntoView) p.scrollIntoView({ block: "start" }); }
   }
+  // a step opened from a sheet remembers it, so the step offers the way back (CHG-0028)
+  const fromElem = (sid) => selectStep(sid, { from: "elem", back: { elem: state.elem, y: window.scrollY } });
   const elSec = (title, kids, help) => add(h("section", { class: "elem-sec" }), add(h("div", { class: "sec-head" }), tn("h3", {}, title), help ? helpBtn(help) : null), kids);
   const elP = (text, cls = "") => tn("p", cls ? { class: cls } : {}, text);
   // the label is a catalogue entry with the step title as an atom ("Ver en el pipeline: {0} →"), like the step navigation
-  const elGo = (sid) => btn(`Ver en el pipeline: ${esc(D.steps[sid].title)} →`, () => selectStep(sid, { from: "elem" }), "btn btn-small", { "data-elem-go": sid });
+  const elGo = (sid) => btn(`Ver en el pipeline: ${esc(D.steps[sid].title)} →`, () => fromElem(sid), "btn btn-small", { "data-elem-go": sid });
   const elFacts = (rows) => add(h("div", { class: "facts" }), rows.map(([v, k]) => add(h("div", { class: "fact" }), tn("b", {}, v), tn("span", {}, k))));
   function elVisual(sid, pickV) { // a visual of a pipeline step, rendered exactly as in the step, with a link to it
     const st = D.steps[sid], v = stepVisuals(st).find(pickV);
@@ -2225,30 +2236,15 @@
   function elemPanel() {
     const cur = state.elem || ELEMS[0];
     const sec = h("section", { class: "elems", id: "elems", "data-elem": cur });
-    sec.appendChild(add(h("div", { class: "sec-head" }), tn("h2", {}, T("el_title")), helpBtn("elems")));
-    const bar = h("div", { class: "elem-tabs", role: "tablist", "aria-label": T("el_title"), translate: "no" });
-    ELEMS.forEach((id, i) => {
-      const b = h("button", { type: "button", class: "elem-tab", role: "tab", id: `elem-tab-${id}`, "aria-selected": String(id === cur), "aria-controls": "elem-panel",
-        tabindex: id === cur ? "0" : "-1", "data-elem": id });
-      add(b, tn("span", { class: "et-n" }, String(i + 1)), tn("span", {}, T(`el_tab_${ekey(id)}`)));
-      b.addEventListener("click", () => openElem(id, false));
-      b.addEventListener("keydown", (e) => { // arrow keys move between tabs (WAI-ARIA tabs pattern)
-        const k = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
-        if (!k) return;
-        e.preventDefault();
-        const nx = ELEMS[(i + k + ELEMS.length) % ELEMS.length];
-        openElem(nx, false);
-        const t = $(`#elem-tab-${nx}`); if (t) t.focus();
-      });
-      bar.appendChild(b);
-    });
-    sec.appendChild(bar);
+    // CHG-0028: the tabs live in the navigation bar (mode 2); the sheet keeps its title and, when the reader came from a
+    // step, the way back to it
+    sec.appendChild(add(h("div", { class: "sec-head" }), tn("h2", {}, `${ELEMS.indexOf(cur) + 1} · ${T(`el_tab_${ekey(cur)}`)}`), helpBtn("elems"), xlinks(null)));
     const panel = h("div", { class: "elem-panel", id: "elem-panel", role: "tabpanel", "aria-labelledby": `elem-tab-${cur}`, "data-elem": cur });
     panel.appendChild(tn("p", { class: "legend small el-legend" }, T("el_legend"))); // inside the panel: the tabs stay on the first screen
     add(panel, ELEM_BUILD[cur]());
     const md0 = mediaFor(`elem:${cur}`);
     if (md0.length) panel.appendChild(add(h("div", { class: "visuals elem-media" }), md0.map(mediaBlock)));
-    const rd = refsDrawer(XREFS[`elem:${cur}`]);
+    const rd = refsDrawer(XREFS[`elem:${cur}`], `elem:${cur}`);
     if (rd) panel.appendChild(rd);
     sec.appendChild(panel);
     return sec;
@@ -2339,7 +2335,7 @@
   // ---- tab 2: the preprocessing
   function elPre() {
     const P = EL.pre, E = EL.dataset, S = P.split;
-    const st = (sid, key, detail, leak) => add(h("button", { type: "button", class: "prep-st" + (leak ? " leak" : ""), "data-elem-go": sid, on: { click: () => selectStep(sid, { from: "elem" }) } }),
+    const st = (sid, key, detail, leak) => add(h("button", { type: "button", class: "prep-st" + (leak ? " leak" : ""), "data-elem-go": sid, on: { click: () => fromElem(sid) } }),
       tn("b", {}, T(key)), tn("small", {}, detail));
     const arrow = () => tn("span", { class: "prep-arrow", "aria-hidden": "true" }, "→");
     const bp = REP ? REP.order.filter((id) => REP.items[id].steps.some((x) => x.step === "BandPass")).map((id) => {
@@ -2418,7 +2414,7 @@
   const ELEM_BUILD = { datos: elData, preprocesado: elPre, representaciones: elReps, "modelos-ih": elIH, metricas: elMetrics };
   // ================================================================== CHG-0027: hotspots, animations, media, inspector
   const REDUCED = (() => { try { return matchMedia("(prefers-reduced-motion: reduce)").matches; } catch (e) { return false; } })();
-  // ---- the four hotspots of the frontispiece: a pin on the engraving and a pill below it open the same card
+  // ---- the four hotspots of the frontispiece: a pin on the engraving opens its card
   const HS = ["what", "prove", "how", "why"];
   const HS_TAB = { what: "datos", prove: "modelos-ih", how: "preprocesado", why: "metricas" };
   function hsPins() {
@@ -2432,11 +2428,6 @@
       b.addEventListener("click", () => openHs(k, b));
       fr.appendChild(b);
     }
-  }
-  function hsPills() {
-    return add(h("div", { class: "hs-pills", role: "group", "aria-label": T("hs_pills"), translate: "no" }),
-      HS.map((k, i) => add(h("button", { type: "button", class: "hs-pill", "data-hs": k, "aria-haspopup": "dialog", on: { click: (e) => openHs(k, e.currentTarget) } }),
-        tn("span", { class: "hs-n" }, String(i + 1)), tn("span", {}, pick(C.intro[`${k}_t`])))));
   }
   let hsReturn = null;
   function hsCard(k) {
@@ -2460,7 +2451,7 @@
       }
     }
     if (D.elements) kids.push(add(h("div", { class: "elem-go" }), btn(esc(T("hs_tab", T(`el_tab_${ekey(HS_TAB[k])}`))), () => { closeHs(); openElem(HS_TAB[k]); }, "btn btn-small btn-accent", { "data-hs-tab": HS_TAB[k] })));
-    const rd = refsDrawer(XREFS[`hs:${k}`]);
+    const rd = refsDrawer(XREFS[`hs:${k}`], `hs:${k}`);
     if (rd) kids.push(rd);
     return kids;
   }
@@ -2484,14 +2475,14 @@
       }
     });
     document.body.appendChild(bd);
-    $$(`[data-hs="${k}"].hs-pin, [data-hs="${k}"].hs-pill`).forEach((x) => x.setAttribute("aria-expanded", "true"));
+    $$(`.hs-pin[data-hs="${k}"]`).forEach((x) => x.setAttribute("aria-expanded", "true"));
     close.focus();
     writeHash();
   }
   function closeHs(silent) {
     const m = $("#hs-modal");
     if (m) m.remove();
-    $$(".hs-pin, .hs-pill").forEach((x) => x.setAttribute("aria-expanded", "false"));
+    $$(".hs-pin").forEach((x) => x.setAttribute("aria-expanded", "false"));
     if (state.hs && !silent) { state.hs = null; writeHash(); if (hsReturn && hsReturn.isConnected) hsReturn.focus(); }
     if (!silent) hsReturn = null;
   }
@@ -2611,6 +2602,8 @@
   const INSP = ["sum", "data", "code", "refs", "audit", "r4"];
   function inspector(sid, panes) {
     const ui = keepUi({ tab: "sum" });
+    if (inspRestore && inspRestore.sid === sid) ui.tab = inspRestore.tab;
+    inspRestore = null;
     const tabs = INSP.filter((k) => panes[k] && panes[k].length);
     if (!tabs.includes(ui.tab)) ui.tab = tabs[0];
     const bar = h("div", { class: "insp-tabs", role: "tablist", "aria-label": T("insp_label"), translate: "no" });
@@ -2636,6 +2629,125 @@
     sel(ui.tab);
     return box;
   }
+  // ------------------------------------------------------------------ CHG-0028: one navigation bar, a linear walk-through, cross-links
+  // Two modes in one bar: 1. the walk-through of the pipeline (home and the five blocks) and 2. the synthesis (the five
+  // elements of the study and the comparison). Each level's active tab merges with the level below it: the mode with
+  // its row of tabs, the tab with the sheet that holds the page.
+  const synthMode = () => !!state.elem || state.view === "cmp";
+  function renderNav() {
+    const nav = $("#nav"), synth = synthMode(), home = !synth && !state.block && !state.debug;
+    nav.innerHTML = "";
+    nav.dataset.mode = synth ? "synth" : home ? "home" : "tour";
+    nav.setAttribute("aria-label", T("nav_label"));
+    const tabBtn = (attrs, kids, on, go) => add(h("button", { type: "button", role: "tab", "aria-selected": String(on), tabindex: on ? "0" : "-1", ...attrs, on: { click: go } }), kids);
+    // CHG-0028: Home is a root tab of its own, beside the two modes, with no row of tabs under it
+    const modes = add(h("div", { class: "nav-modes", role: "tablist", "aria-label": T("nav_label") }),
+      tabBtn({ class: "nav-mode nav-home", "data-mode": "home" }, [tn("span", {}, T("nav_home"))], home, overview),
+      tabBtn({ class: "nav-mode", "data-mode": "tour" }, [tn("span", {}, T("nav_mode_tour"))], !synth && !home, () => {
+        if (!synth && !home) return;
+        const l = state.lastTour; // back to where the reader left the walk-through; from Home, the first block
+        if (l && l.step) selectStep(l.step); else if (l && l.block) openBlock(l.block); else openBlock(D.blocks[0].id);
+      }),
+      D.elements || REP ? tabBtn({ class: "nav-mode", "data-mode": "synth" }, [tn("span", {}, T("nav_mode_synth"))], synth, () => {
+        if (synth) return;
+        if (D.elements) openElem(state.lastElem || ELEMS[0], false); else openCmp();
+      }) : null);
+    const tabs = h("div", { class: "nav-tabs", role: "tablist", "aria-label": T(synth ? "nav_elems" : "nav_blocks") });
+    const num = (i) => tn("span", { class: "bn" }, String(i));
+    if (!synth) {
+      D.blocks.forEach((b, i) => tabs.appendChild(tabBtn({ class: "nav-tab", "data-tab": b.id, "data-block": b.id }, [num(i + 1), tn("span", {}, trString(b.title))], state.block === b.id, () => openBlock(b.id))));
+    } else {
+      if (D.elements) ELEMS.forEach((id, i) => tabs.appendChild(tabBtn({ class: "nav-tab elem-tab", "data-tab": id, "data-elem": id, id: `elem-tab-${id}`, "aria-controls": "elem-panel" },
+        [num(i + 1), tn("span", {}, T(`el_tab_${ekey(id)}`))], state.elem === id, () => openElem(id, false))));
+      if (REP) tabs.appendChild(tabBtn({ class: "nav-tab", "data-tab": "cmp" }, [tn("span", {}, T("nav_cmp"))], state.view === "cmp", openCmp));
+    }
+    // arrow keys move between the tabs of a row (WAI-ARIA tabs pattern); Alt + arrows belong to the walk-through
+    for (const list of [modes, tabs]) list.addEventListener("keydown", (e) => {
+      const d = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
+      if (!d || e.altKey) return;
+      const bs = $$("[role=tab]", list), i = bs.indexOf(document.activeElement);
+      if (i < 0) return;
+      e.preventDefault();
+      const nx = bs[(i + d + bs.length) % bs.length], sel = nx.dataset.tab ? `[data-tab="${nx.dataset.tab}"]` : `[data-mode="${nx.dataset.mode}"]`;
+      nx.click();
+      const again = $(`#nav ${sel}`); if (again) again.focus();
+    });
+    nav.appendChild(add(h("div", { class: "nav-in" }), modes, home ? null : tabs));
+  }
+
+  // the canonical order: home, every step of blocks 1 to 5 in the order of execution, then the comparison
+  const TOUR = ["home", ...ORDER, ...(REP ? ["cmp"] : [])];
+  const PATH_OF = {}; // step → [block index, path index]
+  D.blocks.forEach((b, bi) => b.paths.forEach((p, pi) => p.steps.forEach((sid) => { PATH_OF[sid] = [bi, pi]; })));
+  function tourIndex() { // the position in TOUR; a block opened without a step sits just before the block's first step
+    if (state.debug || state.elem) return null;
+    if (state.view === "cmp") return TOUR.indexOf("cmp");
+    if (state.step) return TOUR.indexOf(state.step);
+    if (state.block) return TOUR.indexOf(blockOf[state.block].paths[0].steps[0]) - 0.5;
+    return 0;
+  }
+  function tourGo(k) {
+    const id = TOUR[k];
+    if (id === "home") overview(); else if (id === "cmp") openCmp(); else if (id) selectStep(id, { from: "tour" });
+  }
+  const stTitle = (sid) => trString(D.steps[sid].title);
+  function tourPos(pos) {
+    if (pos === null) return "";
+    if (pos === 0) return T("tour_pos_home", ORDER.length, D.blocks.length);
+    if (TOUR[pos] === "cmp") return T("tour_pos_end");
+    if (!Number.isInteger(pos)) {
+      const b = blockOf[state.block], first = ORDER.indexOf(b.paths[0].steps[0]) + 1, n = b.paths.reduce((a, p) => a + p.steps.length, 0);
+      return T("tour_pos_block", D.blocks.indexOf(b) + 1, D.blocks.length, first, first + n - 1, ORDER.length);
+    }
+    const [bi] = PATH_OF[TOUR[pos]];
+    return T("tour_pos", pos, ORDER.length, `${bi + 1} · ${trString(D.blocks[bi].title)}`);
+  }
+  function nextLabel(pos, k) { // says when the next step opens a new path or the next block
+    const id = TOUR[k];
+    if (id === "cmp") return T("tour_next", T("cmp_title"));
+    if (pos === 0) return T("tour_start", stTitle(id));
+    const [bi, pi] = PATH_OF[id], b = D.blocks[bi];
+    if (Number.isInteger(pos) && b.paths[0].steps[0] === id) return T("tour_next_block", bi + 1, trString(b.title), stTitle(id));
+    if (pi > 0 && b.paths[pi].steps[0] === id) return T("tour_next_path", pi + 1, trString(b.paths[pi].title), stTitle(id));
+    return T("tour_next", stTitle(id));
+  }
+  function tourBar(compact = false) { // ← previous · position · next → (amber); the last page leads back home: no dead end
+    const pos = tourIndex();
+    if (pos === null) return null;
+    const pk = Number.isInteger(pos) ? pos - 1 : Math.floor(pos), nk = Number.isInteger(pos) ? pos + 1 : Math.ceil(pos);
+    const bar = h("nav", { class: "tour " + (compact ? "compact" : "foot"), "aria-label": T("tour_label"), title: T("tour_keys"), translate: "no" });
+    let prev = h("span");
+    if (pk >= 0) { prev = btn("", () => tourGo(pk), "btn btn-small tour-prev", { "data-tour": "prev" }); prev.textContent = T("tour_prev", TOUR[pk] === "home" ? T("nav_home") : stTitle(TOUR[pk])); }
+    const next = nk < TOUR.length ? btn("", () => tourGo(nk), "btn tour-next", { "data-tour": "next" }) : btn("", overview, "btn tour-next", { "data-tour": "restart" });
+    next.textContent = nk < TOUR.length ? nextLabel(pos, nk) : T("tour_restart");
+    return add(bar, prev, compact ? null : tn("span", { class: "tour-pos", "data-tour": "pos" }, tourPos(pos)), next);
+  }
+
+  // cross-links between a step and its sheet of the elements of the study, both ways, back to the same place
+  const ELEM_OF = (sid) => (sid === BAT_STEP ? "representaciones" : sid === "r4" ? "modelos-ih" : { carga: "datos", pre: "preprocesado", train: "modelos-ih", eval: "metricas", res: "metricas" }[D.steps[sid].block] || null);
+  let inspRestore = null; // the inspector tab to show again when the reader comes back to a step
+  function xlinks(sid) {
+    const box = h("div", { class: "xlinks", translate: "no" }), bk = state.back;
+    if (sid) {
+      if (bk && bk.elem) { const b = btn("", () => openElem(bk.elem, false, null, bk.y), "btn btn-small", { "data-xlink": "back" }); b.textContent = T("x_back_elem", T(`el_tab_${ekey(bk.elem)}`)); box.appendChild(b); }
+      const e = D.elements ? ELEM_OF(sid) : null;
+      if (e) {
+        const b = btn("", () => {
+          const insp = $("#detail .inspector");
+          openElem(e, false, { step: sid, y: window.scrollY, tab: insp ? insp.dataset.tab : null });
+          if (!window.__selftest) window.scrollTo(0, 0);
+        }, "btn btn-small btn-accent", { "data-xlink": "elem", "data-elem": e });
+        b.textContent = T("x_elem", T(`el_tab_${ekey(e)}`));
+        box.appendChild(b);
+      }
+    } else if (bk && bk.step) {
+      const b = btn("", () => { inspRestore = bk.tab ? { sid: bk.step, tab: bk.tab } : null; selectStep(bk.step, { from: "back", y: bk.y }); }, "btn btn-small btn-accent", { "data-xlink": "back", "data-step": bk.step });
+      b.textContent = T("x_back_step", stTitle(bk.step));
+      box.appendChild(b);
+    }
+    return box.children.length ? box : null;
+  }
+
   function rvSection(title, helpKey, kids) { // inside the pipeline the sections are not numbered (the numbers belonged to the old separate view)
     return add(h("section", { class: "rv-sec" }), add(h("div", { class: "sec-head" }), tn("h3", {}, String(title).replace(/^\s*\d+\s*·\s*/, "")), helpBtn(helpKey)), kids);
   }
@@ -2799,6 +2911,7 @@
     if (sec.hidden) return;
     sec.dataset.view = state.view;
     renderCmp(sec);
+    add(sec, tourBar()); // the last page of the walk-through
   }
   function renderCmp(sec) {
     const ids = REP.order;
@@ -2823,7 +2936,7 @@
       chartFigure(T("curve_title"), "cmp_curve", (w) => curveChart(ids, null, w), [repLegend(ids)]),
       chartFigure(T("bars_title"), "m_accept_all", (w) => barsChart(ids, w)),
       add(h("figure", { class: "chart", translate: "no" }), add(h("figcaption", { class: "chart-title" }), tn("span", {}, T("cost_title")), helpBtn("cmp_cost")), costBars(ids))));
-    const rd = refsDrawer(XREFS.cmp);
+    const rd = refsDrawer(XREFS.cmp, "cmp");
     if (rd) sec.appendChild(rd);
   }
   // ------------------------------------------------------------------ the representation as the pipeline's global state (DEC-0085)
@@ -3103,7 +3216,7 @@
     box.appendChild(drawer("code-drawer", T("code_title"), T("bat_code_hint", (it.code_items || []).length), "code", (it.code_items || []).map((c) => codeBlock(c, c.label)), '<span class="dr-icon" aria-hidden="true">{ }</span>'));
     box.appendChild(auditDrawer([codeTable(it), repChecks(it), tn("h3", {}, T("runs_title")), runsTable(it),
       tn("p", { class: "legend small" }, T("planned", (REP.planned.blocks || []).length, (REP.planned.seeds || []).length, (REP.authorised_blocks || []).join(", "), REP.n_runs))]));
-    const rd = refsDrawer(XREFS[`rep:${id}`]);
+    const rd = refsDrawer(XREFS[`rep:${id}`], `rep:${id}`);
     if (rd) box.appendChild(rd);
   }
 
@@ -3123,6 +3236,7 @@
   function renderHeader() {
     // the study title of the Master Plan (CHG-0026); "Pipeline v2 · EXP-0002" and the run go to the secondary line
     $("#title").textContent = T("app_title");
+    $("#title").title = T("nav_home_link");
     $("#subtitle").textContent = T("subtitle", META.run_id, META.anonymous ? T("build_anon") : T("build_local"), META.title);
     $("#subtitle").title = $("#subtitle").textContent; // one line in the compact header (CHG-0027); the full text on hover
   }
@@ -3210,6 +3324,7 @@
   function openSearch() { $("#search").hidden = false; const i = $("#search-input"); i.value = ""; sel = 0; renderResults(); i.focus(); }
   function closeSearch() { $("#search").hidden = true; }
   $("#search-btn").addEventListener("click", openSearch);
+  $("#title").addEventListener("click", (e) => { e.preventDefault(); if ($("#hs-modal")) closeHs(true); overview(); }); // CHG-0028
   $("#search").addEventListener("click", (e) => { if (e.target.id === "search") closeSearch(); });
   $("#search-input").addEventListener("input", () => { sel = 0; renderResults(); });
   $("#search-input").addEventListener("keydown", (e) => {
@@ -3225,8 +3340,11 @@
     hideTip();
     hideHelp();
     $("#map").hidden = state.debug || !!state.view;
+    if (state.elem) state.lastElem = state.elem;
+    else if (!state.view && !state.debug) state.lastTour = { block: state.block, step: state.step };
     renderHeader();
     renderRepSelect();
+    renderNav();
     renderHome();
     renderMap();
     renderIntegrity();
@@ -3236,20 +3354,23 @@
     renderDetail();
     renderDebug();
     writeHash();
+    stickyHeights();
   }
-  function overview() { state.block = null; state.step = null; state.debug = false; state.view = null; state.elem = null; render(); window.scrollTo(0, 0); }
-  function openBlock(id) { state.block = id; state.step = null; state.debug = false; state.view = null; state.elem = null; render(); }
+  function overview() { state.block = null; state.step = null; state.debug = false; state.view = null; state.elem = null; state.back = null; render(); window.scrollTo(0, 0); }
+  function openBlock(id) { state.block = id; state.step = null; state.debug = false; state.view = null; state.elem = null; state.back = null; render(); }
   function openRep(id) { state.rep = id; state.route = null; selectStep(BAT_STEP); window.scrollTo(0, 0); }
-  function openCmp() { state.view = "cmp"; state.block = null; state.step = null; state.debug = false; state.route = null; state.elem = null; render(); window.scrollTo(0, 0); }
+  function openCmp() { state.view = "cmp"; state.block = null; state.step = null; state.debug = false; state.route = null; state.elem = null; state.back = null; render(); window.scrollTo(0, 0); }
   function selectStep(id, opts = {}) {
-    state.step = id; state.block = D.steps[id].block; state.debug = false; state.view = null; state.elem = null;
+    state.step = id; state.block = D.steps[id].block; state.debug = false; state.view = null; state.elem = null; state.back = opts.back || null;
     if (state.route && opts.from !== "route") {
       const r = D.routes.find((x) => x.id === state.route);
       const k = r.steps.indexOf(id);
       if (k >= 0) state.ri = k;
     }
     render();
-    if (!window.__selftest && opts.from) { const d = $("#detail"); if (d.scrollIntoView) d.scrollIntoView({ block: "start", behavior: "smooth" }); }
+    if (window.__selftest || !opts.from) return;
+    if (opts.y !== undefined) window.scrollTo(0, opts.y); // back from a sheet of the elements: where the reader left the step
+    else { const d = $("#detail"); if (d.scrollIntoView) d.scrollIntoView({ block: "start", behavior: "smooth" }); }
   }
   function startRoute(id) {
     state.route = id; state.ri = 0;
@@ -3354,16 +3475,28 @@
   $("#debug-btn").addEventListener("click", () => { state.debug = true; state.block = null; state.step = null; state.view = null; render(); });
   document.addEventListener("keydown", (e) => {
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); if ($("#search").hidden) openSearch(); else closeSearch(); return; }
-    if (e.target.closest("input, textarea")) return;
+    if (e.target.closest("input, textarea, select")) return;
+    // CHG-0028: Alt + ← / → walks the linear order (the foot bar's buttons); plain arrows keep scrolling tables and schemas
+    if (e.altKey && (e.key === "ArrowRight" || e.key === "ArrowLeft")) {
+      const b = $(`#sheet .tour.foot [data-tour="${e.key === "ArrowRight" ? "next" : "prev"}"]`);
+      if (b && $("#search").hidden && !$("#hs-modal")) { e.preventDefault(); b.click(); }
+      return;
+    }
     if (e.key === "/" && $("#search").hidden) { e.preventDefault(); openSearch(); return; }
     if (e.key === "Escape" && !pop.hidden) { hideHelp(); return; }
     if (e.key === "Escape") { if (!$("#search").hidden) closeSearch(); else if (!menu.hidden) menu.hidden = true; else if (state.step) openBlock(state.block); else overview(); }
-    if (state.route && e.key === "ArrowRight") routeGo(state.ri + 1);
-    if (state.route && e.key === "ArrowLeft") routeGo(state.ri - 1);
+    if (state.route && e.key === "ArrowRight" && !e.target.closest("[role=tab]")) routeGo(state.ri + 1);
+    if (state.route && e.key === "ArrowLeft" && !e.target.closest("[role=tab]")) routeGo(state.ri - 1);
   });
-  const headH = () => document.documentElement.style.setProperty("--head-h", `${Math.ceil($(".top").getBoundingClientRect().height)}px`);
-  try { new ResizeObserver(headH).observe($(".top")); } catch (e) { /* old browsers */ }
-  headH();
+  // the sticky stack: header, navigation bar (CHG-0028) and the step groups of the open block; the inspector sits below it
+  function stickyHeights() {
+    const px = (el) => `${el ? Math.ceil(el.getBoundingClientRect().height) : 0}px`, r = document.documentElement.style;
+    r.setProperty("--head-h", px($(".top")));
+    r.setProperty("--nav-h", px($("#nav")));
+    r.setProperty("--bar-h", px($("#map .stepbar")));
+  }
+  try { const ro = new ResizeObserver(stickyHeights); ro.observe($(".top")); ro.observe($("#nav")); } catch (e) { /* old browsers */ }
+  stickyHeights();
   let rz;
   window.addEventListener("resize", () => { clearTimeout(rz); rz = setTimeout(() => mounted.forEach((m) => { if (m.host.isConnected) { m.host.innerHTML = ""; m.host.appendChild(m.draw(Math.max(280, m.host.clientWidth))); } }), 120); });
   window.addEventListener("hashchange", () => { readHash(); render(); if (state.hs && !$("#hs-modal")) openHs(state.hs); });
@@ -3444,13 +3577,17 @@
     expect($("#title").textContent === T("app_title") && $("#subtitle").textContent.includes(META.title) && $("#subtitle").textContent.includes(META.run_id), "header: study title, then pipeline and run on the second line");
     if (D.elements) {
       const E = D.elements.dataset, P = D.elements.pre;
-      expect($$("#elems .elem-tab").length === ELEMS.length && $("#elems").dataset.elem === ELEMS[0] && !writeHash.last.includes("elem="), "elements: five tabs, the first one open, no elem= in the address by default");
+      expect(!$("#elems") && !writeHash.last.includes("elem=") && $('#nav .nav-mode[data-mode="home"]').getAttribute("aria-selected") === "true", "elements: not on the home page, no elem= in the address by default");
+      click($('#nav .nav-mode[data-mode="synth"]'), "navigation: mode 2"); flush();
+      expect(state.elem === ELEMS[0] && $("#elems").dataset.elem === ELEMS[0] && $$("#nav .elem-tab").length === ELEMS.length && !!$('#nav .nav-tab[data-tab="cmp"]') === !!REP &&
+        $('#nav .nav-mode[data-mode="synth"]').getAttribute("aria-selected") === "true" && $("#home").hidden && $("#frontis").hidden, "navigation: mode 2 opens the first sheet; five element tabs and the comparison in the bar");
       for (const id of ELEMS) {
-        click($(`#elems .elem-tab[data-elem="${id}"]`), `elements tab ${id}`); flush();
+        click($(`#nav .elem-tab[data-elem="${id}"]`), `elements tab ${id}`); flush();
         const pan = $("#elem-panel");
         expect(state.elem === id && pan && pan.dataset.elem === id && writeHash.last.includes(`elem=${id}`) && $(`#elem-tab-${id}`).getAttribute("aria-selected") === "true", `elements ${id}: open, selected and in the address`);
         const refs = XREFS[`elem:${id}`] || [];
         expect(refs.length > 0 && $$(".refs-drawer .ref-card", pan).length === refs.length && $(".refs-drawer .dr-title", pan).textContent === T("biblio_title_n", refs.length), `elements ${id}: references drawer with ${refs.length} quotes`);
+        expect($$(".refs-drawer .ref-gap", pan).length === (GAPS[`elem:${id}`] || []).length, `elements ${id}: its notes of decisions with no source`);
         for (const g of $$(".elem-go .btn[data-elem-go]", pan)) expect(!!D.steps[g.dataset.elemGo], `elements ${id}: link to an unknown step ${g.dataset.elemGo}`);
         for (const v of $$(".elem-vis", pan)) expect(!!v.firstElementChild && !!D.steps[v.dataset.fromStep], `elements ${id}: reused visual of ${v.dataset.fromStep}`);
         if (id === "datos") {
@@ -3539,7 +3676,9 @@
       expect(!!insp && insp.dataset.tab === "sum" && !$('.insp-panel[data-tab="sum"]', insp).hidden && $$(".insp-panel", insp).filter((p) => !p.hidden).length === 1, `${sid}: two columns, the inspector opens on the summary`);
       expect(!!grid.classList.contains("single") === !$(":scope > .canvas", grid), `${sid}: the canvas holds the visuals`);
       const rt = $('.insp-tab[data-tab="refs"]', insp);
-      expect(n ? !!rt && rt.textContent === T("insp_refs_n", n) && $$('.insp-panel[data-tab="refs"] .ref-card', insp).length === n : !rt, `${sid}: bibliography tab with ${n} quotes`);
+      const ng = (GAPS[sid] || []).length;
+      expect(n || ng ? !!rt && rt.textContent === (n ? T("insp_refs_n", n) : T("insp_refs")) && $$('.insp-panel[data-tab="refs"] .ref-card', insp).length === n && $$('.insp-panel[data-tab="refs"] .ref-gap', insp).length === ng : !rt,
+        `${sid}: bibliography tab with ${n} quotes and ${ng} notes of decisions with no source`);
       expect(!!$('.insp-panel[data-tab="code"] .code-drawer.in-tab', insp) && $('.insp-panel[data-tab="code"]', insp).hidden, `${sid}: code in its tab, hidden until chosen`);
       for (const t of $$(".insp-tab", insp)) {
         t.dispatchEvent(new MouseEvent("click", { bubbles: true }));
@@ -3547,6 +3686,12 @@
       }
       const bar = $("#map .stepbar");
       expect(!!bar && !!$(`.sc.current[data-step="${sid}"]`, bar) && $$(".sc", bar).length === blockOf[D.steps[sid].block].paths.reduce((a, p) => a + p.steps.length, 0), `${sid}: the step bar lists the block's steps`);
+      { const [bi, pi] = PATH_OF[sid], ps = D.blocks[bi].paths;
+        expect($$(".sg", bar).length === ps.length && $$(".sg", bar).every((g, k) => $$(".sc", g).map((c) => c.dataset.step).join() === ps[k].steps.join()) && $$(".sg.current", bar).length === 1 &&
+          $(".sg.current", bar).dataset.path === String(pi) && !!$(`.sg.current .sc.current[data-step="${sid}"]`, bar), `${sid}: the step bar groups the steps by path, the current path marked`);
+        expect($$("#map .lanes .lane-title.current").length >= 1 && $$("#map .lanes .lane-title.current").every((x) => x.dataset.path === String(pi)), `${sid}: the same path marked in the lanes`);
+        expect($('#nav .nav-tab[aria-selected="true"]').dataset.tab === D.blocks[bi].id, `${sid}: its block's tab selected in the navigation bar`);
+        expect(!!$(".inspector > .tour.compact:first-child [data-tour]", det) && $$("#detail > .tour.foot").length === 1, `${sid}: the walk-through in the inspector's head and at the foot`); }
       overflow(`${sid} (two columns)`);
     }
     overview(); flush();
@@ -3555,8 +3700,111 @@
       expect($$("#map .lanes .node").length === b.paths.reduce((a, p) => a + p.steps.length, 0), `${b.id}: nodes`);
       expect($("#frontis").hidden, `${b.id}: frontispiece only on the home page`);
       expect($("#crumbs").textContent.includes(b.title), `${b.id}: crumb`);
-      click($("#map [data-overview]"), `${b.id}: back to overview`); flush();
+      expect(!$$("#map .exp-head .btn").length && $("#map .exp-head .tour-pos").textContent === tourPos(tourIndex()) && $('#map .tour.foot [data-tour="next"]').textContent === T("tour_next", stTitle(b.paths[0].steps[0])),
+        `${b.id}: no jump to the next block; the position in the walk-through, and next is the block's first step`);
+      click($('#nav .nav-mode[data-mode="home"]'), `${b.id}: back to overview`); flush();
       expect(!$("#map .expansion"), `${b.id}: overview again`);
+    }
+    { // CHG-0028: Home is a root tab beside the two modes; mode 1 holds only the five blocks; the study title leads home
+      overview(); flush();
+      const roots = () => $$("#nav .nav-mode").map((b) => b.dataset.mode).join();
+      expect(roots() === `home,tour${D.elements || REP ? ",synth" : ""}` && $('#nav .nav-mode[data-mode="home"]').getAttribute("aria-selected") === "true" && !$("#nav .nav-tabs") && $("#nav").dataset.mode === "home",
+        "navigation: three root tabs, Home selected, no row of tabs under it");
+      click($('#nav .nav-mode[data-mode="tour"]'), "navigation: mode 1 from Home"); flush();
+      const bt = $$("#nav .nav-tabs .nav-tab");
+      expect(state.block === D.blocks[0].id && !state.step && bt.length === D.blocks.length && bt.every((b, i) => b.dataset.block === D.blocks[i].id) && !$('#nav [data-tab="home"]') &&
+        $('#nav .nav-mode[data-mode="tour"]').getAttribute("aria-selected") === "true", "navigation: mode 1 from Home opens block 1; its row holds only the five blocks");
+      selectStep(ORDER[ORDER.length - 1]); flush();
+      click($("#title"), "header title"); flush();
+      expect(!state.block && !state.step && !$("#home").hidden && $('#nav .nav-mode[data-mode="home"]').getAttribute("aria-selected") === "true" && $("#title").title === T("nav_home_link"), "navigation: the study title leads home from a step");
+      if (D.elements) { openElem(ELEMS[2], false); flush(); click($("#title"), "header title"); flush(); expect(!state.elem && !$("#home").hidden, "navigation: the study title leads home from a sheet"); }
+      // Next from Home is block 1's first step; Previous from it is Home
+      click($('#map .tour.foot [data-tour="next"]'), "walk-through: next from Home"); flush();
+      expect(state.step === ORDER[0] && D.steps[ORDER[0]].block === D.blocks[0].id && $('#detail > .tour.foot [data-tour="prev"]').textContent === T("tour_prev", T("nav_home")), "walk-through: Home → block 1's first step, and back to Home");
+      click($('#detail > .tour.foot [data-tour="prev"]'), "walk-through: previous to Home"); flush();
+      expect(!state.block && !state.step && !$("#home").hidden, "walk-through: previous from block 1's first step is Home");
+    }
+    if (D.gaps) { // CHG-0029: every note of a decision with no source is shown where it belongs
+      for (const [tg, gs] of Object.entries(GAPS)) {
+        if (tg.startsWith("elem:")) { if (!D.elements) continue; openElem(tg.slice(5), false); }
+        else if (D.steps[tg]) selectStep(tg); else continue;
+        flush();
+        const root = $(tg.startsWith("elem:") ? "#elem-panel" : "#detail");
+        for (const g of gs) expect(!!$(`.refs-drawer .ref-gap[data-gap="${g.id}"]`, root) && $(`.ref-gap[data-gap="${g.id}"]`, root).textContent.includes(pick(g.text)), `bibliography: note ${g.id} in ${tg}`);
+      }
+      overview(); flush();
+    }
+    { // CHG-0028: the linear walk-through crosses every page from the home page to the comparison, with no dead end, and back
+      overview(); flush();
+      const seen = [], footBar = () => $$("#sheet .tour.foot").filter((b) => !b.closest("[hidden]"));
+      for (let k = 0; k <= TOUR.length; k++) {
+        const pos = tourIndex(), bars = footBar();
+        seen.push(TOUR[pos]);
+        expect(bars.length === 1, `walk-through: one foot bar on ${TOUR[pos]} (${bars.length})`);
+        const nx = bars[0] && $('[data-tour="next"]', bars[0]);
+        expect(!bars[0] || $('[data-tour="pos"]', bars[0]).textContent === tourPos(pos), `walk-through: position shown on ${TOUR[pos]}`);
+        if (!nx) { expect(pos === TOUR.length - 1 && !!bars[0] && !!$('[data-tour="restart"]', bars[0]), `walk-through: only the last page has no «next», and it leads home (${TOUR[pos]})`); break; }
+        expect(nx.classList.contains("tour-next") && nx.textContent === nextLabel(pos, pos + 1), `walk-through: «next» on ${TOUR[pos]} names ${TOUR[pos + 1]}`);
+        nx.click(); flush();
+      }
+      expect(seen.join() === TOUR.join(), `walk-through: ${seen.length} pages in the canonical order, expected ${TOUR.length} (home, ${ORDER.length} steps${REP ? ", comparison" : ""})`);
+      let back = 0;
+      while (tourIndex() > 0 && back <= TOUR.length) { const pv = $('#sheet .tour.foot [data-tour="prev"]'); if (!pv) break; pv.click(); flush(); back += 1; }
+      expect(tourIndex() === 0 && back === TOUR.length - 1, `walk-through: back to the home page in ${back} steps`);
+      // the labels announce a new path and the next block
+      const b0 = D.blocks[0], b1 = D.blocks[1];
+      if (b0.paths.length > 1) { const p1 = b0.paths[1], last0 = b0.paths[0].steps[b0.paths[0].steps.length - 1]; selectStep(last0); flush();
+        expect($('#detail > .tour.foot [data-tour="next"]').textContent === T("tour_next_path", 2, trString(p1.title), stTitle(p1.steps[0])), `walk-through: ${last0} announces the next path`); }
+      const lastB0 = ORDER[ORDER.indexOf(b1.paths[0].steps[0]) - 1];
+      selectStep(lastB0); flush();
+      expect($('#detail > .tour.foot [data-tour="next"]').textContent === T("tour_next_block", 2, trString(b1.title), stTitle(b1.paths[0].steps[0])), `walk-through: ${lastB0} announces the next block`);
+      // Alt + → / ← (on the page, not on a tab or a table)
+      overview(); flush();
+      document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", altKey: true, bubbles: true, cancelable: true })); flush();
+      expect(state.step === ORDER[0], "walk-through: Alt + → opens the first step");
+      document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", altKey: true, bubbles: true, cancelable: true })); flush();
+      expect(state.step === ORDER[1], "walk-through: Alt + → again, the second step");
+      document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", altKey: true, bubbles: true, cancelable: true })); flush();
+      expect(state.step === ORDER[0], "walk-through: Alt + ← goes back");
+      const sel0 = state.step;
+      document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true })); flush();
+      expect(state.step === sel0, "walk-through: a plain arrow does not move");
+      overview(); flush();
+    }
+    if (D.elements) { // CHG-0028: a step and its sheet, both ways, back to the same place
+      for (const [sid, el] of [["p8", "preprocesado"], [BAT_STEP, "representaciones"], ["b3", "datos"], ["t4", "modelos-ih"], ["v3", "metricas"]]) {
+        if (!D.steps[sid] || (sid === BAT_STEP && !REP)) continue;
+        selectStep(sid); flush();
+        const tab = sid === BAT_STEP ? null : "code";
+        if (tab) click($(`#detail .insp-tab[data-tab="${tab}"]`), `${sid}: inspector tab ${tab}`);
+        const x = $('#detail [data-xlink="elem"]');
+        expect(!!x && x.dataset.elem === el, `${sid}: a link to the sheet «${el}»`);
+        if (!x) continue;
+        x.click(); flush();
+        const bk = $('#elems [data-xlink="back"]');
+        expect(state.elem === el && $('#nav .nav-mode[data-mode="synth"]').getAttribute("aria-selected") === "true" && $(`#nav .elem-tab[data-elem="${el}"]`).getAttribute("aria-selected") === "true" && !!bk && bk.dataset.step === sid,
+          `${sid}: the sheet «${el}» opens in mode 2 with the way back`);
+        if (!bk) continue;
+        bk.click(); flush();
+        expect(state.step === sid && !state.elem && $('#nav .nav-mode[data-mode="tour"]').getAttribute("aria-selected") === "true" && (!tab || $("#detail .inspector").dataset.tab === tab), `${sid}: back to the same step${tab ? `, inspector on «${tab}»` : ""}`);
+      }
+      openElem("datos", false); flush();
+      const go = $("#elem-panel [data-elem-go]");
+      expect(!!go, "elements datos: a link to a step");
+      if (go) {
+        const sid = go.dataset.elemGo;
+        go.click(); flush();
+        const bk = $('#detail [data-xlink="back"]');
+        expect(state.step === sid && !!bk, `elements datos → ${sid}: the step offers the way back to the sheet`);
+        if (bk) { bk.click(); flush(); expect(state.elem === "datos", `${sid} → elements datos: back to the sheet`); }
+      }
+      // each mode remembers where the reader left it
+      selectStep("t4"); flush();
+      click($('#nav .nav-mode[data-mode="synth"]'), "mode 2"); flush();
+      expect(state.elem === "datos", "navigation: mode 2 reopens the last sheet");
+      click($('#nav .nav-mode[data-mode="tour"]'), "mode 1"); flush();
+      expect(state.step === "t4", "navigation: mode 1 reopens the last step");
+      overview(); flush();
     }
     function checkStep(sid, where) {
       const st = D.steps[sid], det = $("#detail");
@@ -3764,24 +4012,25 @@
     openSearch(); $("#search-input").value = "zscore"; $("#search-input").dispatchEvent(new Event("input"));
     expect($$("#search-results li[data-step]").length > 0, "search: results list");
     closeSearch();
-    if (D.debug) { click($("#debug-btn"), "debug button"); expect($$("#debug-view tr.bp").length === D.debug.breakpoints.length && $("#map").hidden, "debug view"); }
+    if (D.debug) { click($("#debug-btn"), "debug button"); expect($$("#debug-view tr.bp").length === D.debug.breakpoints.length && $("#map").hidden, `debug view: ${$$("#debug-view tr.bp").length}/${D.debug.breakpoints.length} breakpoints, map hidden ${$("#map").hidden}, debug ${state.debug}`); }
     else expect($("#debug-btn").hidden, "anonymous: no debug button");
     expect(!document.body.innerHTML.includes("vscode:") || !META.anonymous, "anonymous: no editor links in the page");
     // ---- home page, contextual help, representations, comparison, bibliography
     overview(); flush();
-    // CHG-0027: the context of the study opens from four hotspots on the engraving and four pills below it
+    // CHG-0027/CHG-0029: the context of the study opens only from the four hotspots on the engraving
     {
       const fr = $("#frontis"), ir = $("img", fr).getBoundingClientRect();
-      const pins = $$(".hs-pin", fr), pills = $$("#home .hs-pill");
-      expect(pins.length === 4 && pills.length === 4 && pins.every((p, i) => p.dataset.hs === HS[i] && pills[i].dataset.hs === HS[i]), "home: four hotspots and four pills");
+      const pins = $$(".hs-pin", fr);
+      expect(pins.length === 4 && pins.every((p, i) => p.dataset.hs === HS[i]), "home: four hotspots on the engraving");
+      expect(!$(".hs-pills, .hs-pill") && $$("#home .hs-hint").length === 1 && $("#home .hs-hint").textContent === T("hs_hint"), "home: no row of buttons under the engraving, one hint that the pins open");
       for (const p of pins) { const d = $(".hs-dot", p).getBoundingClientRect(); expect(d.left >= ir.left - 1 && d.right <= ir.right + 1 && d.top >= ir.top - 1 && d.bottom <= ir.bottom + 1, `home: hotspot ${p.dataset.hs} on the engraving`); }
       for (const k of HS) {
         const pin = $(`.hs-pin[data-hs="${k}"]`, fr);
         pin.dispatchEvent(new MouseEvent("click", { bubbles: true })); flush();
         const card = $("#hs-modal .hs-card");
         expect(!!card && card.dataset.hs === k && $("h2", card).textContent === pick(C.intro[`${k}_t`]) && writeHash.last.includes(`hs=${k}`) && pin.getAttribute("aria-expanded") === "true", `home: hotspot ${k} opens its card`);
-        const refs = XREFS[`hs:${k}`] || [];
-        expect(refs.length > 0 && $$(".ref-card", card).length === refs.length, `home: hotspot ${k}: ${refs.length} quotes`);
+        const refs = XREFS[`hs:${k}`] || [], gs = GAPS[`hs:${k}`] || [];
+        expect(refs.length > 0 && $$(".refs-drawer .ref-card", card).length === refs.length && $$(".refs-drawer .ref-gap", card).length === gs.length && $(".refs-drawer .dr-title", card).textContent === T("biblio_title_n", refs.length), `home: hotspot ${k}: bibliography drawer with ${refs.length} quotes`);
         if (k === "prove") for (const key of ["rq", "h"]) {
           const n = $$(`[data-mp="${key}"] .mp-items > li`, card).length;
           expect(n === C.mp[key].length && n > 0, `home: ${n} ${key} items, expected ${C.mp[key].length} from the Master Plan`);
@@ -3792,14 +4041,12 @@
         // the focus goes back to the pin (checked only when the document has the system focus: headless runs may not)
         expect(!$("#hs-modal") && !state.hs && !writeHash.last.includes("hs=") && (document.activeElement === pin || !document.hasFocus()), `home: hotspot ${k} closes with Escape and gives the focus back`);
       }
-      $("#home .hs-pill[data-hs=\"why\"]").dispatchEvent(new MouseEvent("click", { bubbles: true }));
-      expect(!!$('#hs-modal .hs-card[data-hs="why"]'), "home: a pill opens the same card"); closeHs();
       readHash("#hs=how&lang=es"); render(); openHs(state.hs);
       expect(!!$('#hs-modal .hs-card[data-hs="how"]'), "home: #hs=how opens that card"); closeHs(); overview(); flush();
       // one screen: on a desktop window the five blocks and the tabs of the elements are visible without scrolling
       if (innerWidth >= 1300 && innerHeight >= 700) {
-        const tabs = $("#elems .elem-tabs").getBoundingClientRect(), flow = $("#map .flow-host").getBoundingClientRect();
-        expect(scrollY === 0 && flow.bottom <= innerHeight && tabs.bottom <= innerHeight, `home: flow and tabs within the first screen (${Math.round(tabs.bottom)} / ${innerHeight} px)`);
+        const nav = $("#nav").getBoundingClientRect(), flow = $("#map .flow-host").getBoundingClientRect(), nx = $('#map .tour.foot [data-tour="next"]').getBoundingClientRect();
+        expect(scrollY === 0 && nav.bottom <= innerHeight && flow.bottom <= innerHeight && nx.bottom <= innerHeight, `home: navigation bar, flow and «next» within the first screen (${Math.round(nx.bottom)} / ${innerHeight} px)`);
       }
     }
     const tryHelps = (root, where) => {
@@ -3811,7 +4058,7 @@
         counts2.helps += 1;
       }
     };
-    expect($$("#home button.help, #map button.help").length >= 4, "overview: help icons");
+    expect($$("#home button.help, #map button.help").length >= 1, "overview: help icons");
     tryHelps(document.body, "overview");
     for (const sid of ORDER) {
       const st = D.steps[sid];
@@ -3971,7 +4218,7 @@
       if (D.elements) for (const id of ELEMS) for (const rid of REP && (id === "modelos-ih" || id === "representaciones") ? REP.order : [state.rep]) {
         if (rid) state.rep = rid;
         openElem(id, false); flush(); i18nFlush();
-        left += check($("#map"), `${L}: elements ${id} ${rid || ""}`); overflow(`${L}: elements ${id} ${rid || ""}`);
+        left += check($("#map"), `${L}: elements ${id} ${rid || ""}`) + check($("#nav"), `${L}: navigation, elements ${id}`); overflow(`${L}: elements ${id} ${rid || ""}`);
       }
       if (REP) state.rep = REP.order[0];
       overview(); flush(); i18nFlush();
