@@ -2021,7 +2021,7 @@
     c.hidden = !(state.block || state.debug || state.view);
     const parts = [["Vista general", state.block || state.debug || state.view ? overview : null]];
     if (state.debug) parts.push(["Depuración", null]);
-    if (state.view) parts.push([T("cmp_title"), null]);
+    if (state.view) parts.push([viewTitle(state.view), null]);
     if (state.block) {
       parts.push([blockOf[state.block].title, state.step ? () => openBlock(state.block) : null]);
       if (state.step) { parts.push([D.steps[state.step].path, () => openBlock(state.block)]); parts.push([D.steps[state.step].title, null]); }
@@ -2390,6 +2390,7 @@
         st("p5", "el_ps_split", T("el_pd_split", S.initial_train, S.test, S.n_blocks), true), arrow(),
         st("p8", "el_ps_z", T("el_pd_z", P.zscore.n_fits), true)),
       tn("p", { class: "muted" }, T("el_pre_nofilter", E.hw_filter[0], E.hw_filter[1], E.software_filters, bp)),
+      BL ? add(h("div", { class: "elem-go" }), btn(esc(T("x_baseline")), () => openView("baseline"), "btn btn-small btn-accent", { "data-open-view": "baseline" })) : null,
       elSec(T("el_pre_wave_t"), [elVisual("p1", (v) => v.kind === "waveform")]),
       elSec(T("el_pre_split_t"), [
         add(h("ul", { class: "rules", translate: "no" }), tn("li", {}, T("el_pre_r1")), tn("li", {}, T("el_pre_r2", ...S.block1)),
@@ -2667,11 +2668,15 @@
     sel(ui.tab);
     return box;
   }
+  // CHG-0031: the views of the synthesis mode besides the elements: the comparison, the baseline length and the 21 runs
+  const BL = D.baseline || null, CP = D.campaigns || null;
+  const VIEWS = [...(REP ? ["cmp"] : []), ...(BL ? ["baseline"] : []), ...(CP ? ["campaigns"] : [])];
+  const viewTitle = (v) => (v === "cmp" ? T("cmp_title") : v === "baseline" ? T("lb_title") : T("cp_title", CP ? CP.n_runs : ""));
   // ------------------------------------------------------------------ CHG-0028: one navigation bar, a linear walk-through, cross-links
   // Two modes in one bar: 1. the walk-through of the pipeline (home and the five blocks) and 2. the synthesis (the five
   // elements of the study and the comparison). Each level's active tab merges with the level below it: the mode with
   // its row of tabs, the tab with the sheet that holds the page.
-  const synthMode = () => !!state.elem || state.view === "cmp";
+  const synthMode = () => !!state.elem || VIEWS.includes(state.view);
   function renderNav() {
     const nav = $("#nav"), synth = synthMode(), home = !synth && !state.block && !state.debug;
     nav.innerHTML = "";
@@ -2686,9 +2691,9 @@
         const l = state.lastTour; // back to where the reader left the walk-through; from Home, the first block
         if (l && l.step) selectStep(l.step); else if (l && l.block) openBlock(l.block); else openBlock(D.blocks[0].id);
       }),
-      D.elements || REP ? tabBtn({ class: "nav-mode", "data-mode": "synth" }, [tn("span", {}, T("nav_mode_synth"))], synth, () => {
+      D.elements || VIEWS.length ? tabBtn({ class: "nav-mode", "data-mode": "synth" }, [tn("span", {}, T("nav_mode_synth"))], synth, () => {
         if (synth) return;
-        if (D.elements) openElem(state.lastElem || ELEMS[0], false); else openCmp();
+        if (D.elements) openElem(state.lastElem || ELEMS[0], false); else openView(VIEWS[0]);
       }) : null);
     const tabs = h("div", { class: "nav-tabs", role: "tablist", "aria-label": T(synth ? "nav_elems" : "nav_blocks") });
     const num = (i) => tn("span", { class: "bn" }, String(i));
@@ -2698,6 +2703,8 @@
       if (D.elements) ELEMS.forEach((id, i) => tabs.appendChild(tabBtn({ class: "nav-tab elem-tab", "data-tab": id, "data-elem": id, id: `elem-tab-${id}`, "aria-controls": "elem-panel" },
         [num(i + 1), tn("span", {}, T(`el_tab_${ekey(id)}`))], state.elem === id, () => openElem(id, false))));
       if (REP) tabs.appendChild(tabBtn({ class: "nav-tab", "data-tab": "cmp" }, [tn("span", {}, T("nav_cmp"))], state.view === "cmp", openCmp));
+      if (BL) tabs.appendChild(tabBtn({ class: "nav-tab", "data-tab": "baseline" }, [tn("span", {}, T("nav_baseline"))], state.view === "baseline", () => openView("baseline")));
+      if (CP) tabs.appendChild(tabBtn({ class: "nav-tab", "data-tab": "campaigns" }, [tn("span", {}, T("nav_campaigns", CP.n_runs))], state.view === "campaigns", () => openView("campaigns")));
     }
     // arrow keys move between the tabs of a row (WAI-ARIA tabs pattern); Alt + arrows belong to the walk-through
     for (const list of [modes, tabs]) list.addEventListener("keydown", (e) => {
@@ -2713,26 +2720,26 @@
     nav.appendChild(add(h("div", { class: "nav-in" }), modes, home ? null : tabs));
   }
 
-  // the canonical order: home, every step of blocks 1 to 5 in the order of execution, then the comparison
-  const TOUR = ["home", ...ORDER, ...(REP ? ["cmp"] : [])];
+  // the canonical order: home, every step of blocks 1 to 5 in the order of execution, then the views of the synthesis
+  const TOUR = ["home", ...ORDER, ...VIEWS];
   const PATH_OF = {}; // step → [block index, path index]
   D.blocks.forEach((b, bi) => b.paths.forEach((p, pi) => p.steps.forEach((sid) => { PATH_OF[sid] = [bi, pi]; })));
   function tourIndex() { // the position in TOUR; a block opened without a step sits just before the block's first step
     if (state.debug || state.elem) return null;
-    if (state.view === "cmp") return TOUR.indexOf("cmp");
+    if (VIEWS.includes(state.view)) return TOUR.indexOf(state.view);
     if (state.step) return TOUR.indexOf(state.step);
     if (state.block) return TOUR.indexOf(blockOf[state.block].paths[0].steps[0]) - 0.5;
     return 0;
   }
   function tourGo(k) {
     const id = TOUR[k];
-    if (id === "home") overview(); else if (id === "cmp") openCmp(); else if (id) selectStep(id, { from: "tour" });
+    if (id === "home") overview(); else if (VIEWS.includes(id)) openView(id); else if (id) selectStep(id, { from: "tour" });
   }
   const stTitle = (sid) => trString(D.steps[sid].title);
   function tourPos(pos) {
     if (pos === null) return "";
     if (pos === 0) return T("tour_pos_home", ORDER.length, D.blocks.length);
-    if (TOUR[pos] === "cmp") return T("tour_pos_end");
+    if (VIEWS.includes(TOUR[pos])) return pos === TOUR.length - 1 ? T("tour_pos_end") : T("tour_pos_synth", VIEWS.indexOf(TOUR[pos]) + 1, VIEWS.length);
     if (!Number.isInteger(pos)) {
       const b = blockOf[state.block], first = ORDER.indexOf(b.paths[0].steps[0]) + 1, n = b.paths.reduce((a, p) => a + p.steps.length, 0);
       return T("tour_pos_block", D.blocks.indexOf(b) + 1, D.blocks.length, first, first + n - 1, ORDER.length);
@@ -2742,7 +2749,7 @@
   }
   function nextLabel(pos, k) { // says when the next step opens a new path or the next block
     const id = TOUR[k];
-    if (id === "cmp") return T("tour_next", T("cmp_title"));
+    if (VIEWS.includes(id)) return T("tour_next", viewTitle(id));
     if (pos === 0) return T("tour_start", stTitle(id));
     const [bi, pi] = PATH_OF[id], b = D.blocks[bi];
     if (Number.isInteger(pos) && b.paths[0].steps[0] === id) return T("tour_next_block", bi + 1, trString(b.title), stTitle(id));
@@ -2755,7 +2762,7 @@
     const pk = Number.isInteger(pos) ? pos - 1 : Math.floor(pos), nk = Number.isInteger(pos) ? pos + 1 : Math.ceil(pos);
     const bar = h("nav", { class: "tour " + (compact ? "compact" : "foot"), "aria-label": T("tour_label"), title: T("tour_keys"), translate: "no" });
     let prev = h("span");
-    if (pk >= 0) { prev = btn("", () => tourGo(pk), "btn btn-small tour-prev", { "data-tour": "prev" }); prev.textContent = T("tour_prev", TOUR[pk] === "home" ? T("nav_home") : stTitle(TOUR[pk])); }
+    if (pk >= 0) { prev = btn("", () => tourGo(pk), "btn btn-small tour-prev", { "data-tour": "prev" }); prev.textContent = T("tour_prev", TOUR[pk] === "home" ? T("nav_home") : VIEWS.includes(TOUR[pk]) ? viewTitle(TOUR[pk]) : stTitle(TOUR[pk])); }
     const next = nk < TOUR.length ? btn("", () => tourGo(nk), "btn tour-next", { "data-tour": "next" }) : btn("", overview, "btn tour-next", { "data-tour": "restart" });
     next.textContent = nk < TOUR.length ? nextLabel(pos, nk) : T("tour_restart");
     return add(bar, prev, compact ? null : tn("span", { class: "tour-pos", "data-tour": "pos" }, tourPos(pos)), next);
@@ -2778,6 +2785,7 @@
         b.textContent = T("x_elem", T(`el_tab_${ekey(e)}`));
         box.appendChild(b);
       }
+      if (sid === "p2" && BL) { const b = btn("", () => openView("baseline"), "btn btn-small btn-accent", { "data-xlink": "baseline" }); b.textContent = T("x_baseline"); box.appendChild(b); }
     } else if (bk && bk.step) {
       const b = btn("", () => { inspRestore = bk.tab ? { sid: bk.step, tab: bk.tab } : null; selectStep(bk.step, { from: "back", y: bk.y }); }, "btn btn-small btn-accent", { "data-xlink": "back", "data-step": bk.step });
       b.textContent = T("x_back_step", stTitle(bk.step));
@@ -2944,11 +2952,11 @@
   }
   function renderRepView() { // only the comparison across representations; one representation lives inside the pipeline (p10)
     const sec = $("#rep-view");
-    sec.hidden = !REP || state.view !== "cmp";
+    sec.hidden = !VIEWS.includes(state.view);
     sec.innerHTML = "";
     if (sec.hidden) return;
     sec.dataset.view = state.view;
-    renderCmp(sec);
+    if (state.view === "cmp") renderCmp(sec); else if (state.view === "baseline") renderBaseline(sec); else renderCampaigns(sec);
     add(sec, tourBar()); // the last page of the walk-through
   }
   function renderCmp(sec) {
@@ -2998,6 +3006,260 @@
     }
     kids.push(tn("p", { class: "legend small" }, T("cmp_delta_legend")));
     return drawer("delta-drawer", T("cmp_delta_title"), T("cmp_delta_hint"), "cmp_curve", kids);
+  }
+  // ------------------------------------------------------------------ CHG-0031: baseline length, 200 ms against 500 ms (RUN-0020 / RUN-0021)
+  // Everything comes from D.baseline, which the generator reads from the pinned comparison and checks against the block
+  // runs and against F5.20 §13 (baseline.py). Descriptive: no label is assigned (DEC-0086); each change has its interval.
+  const ARM = { A: "200 ms", B: "500 ms" };
+  const ppL = (v, d = 2) => (Math.abs(v) < 0.5 * 10 ** -d ? numL(0, d) : sgnL(v, d));
+  const seedsL = (o) => BL.population.seeds.map((s) => intL(o[String(s)])).join(" · ");
+  function lbWindows(W) { // the extraction window, the two baselines and the classification crop, on one time axis
+    const Wd = Math.max(300, Math.min(W, 760)), pad = { l: 14, r: 14, t: 12, b: 34 }, H = 150;
+    const X = scale(-1000, 0, pad.l, Wd - pad.r);
+    const svg = s("svg", { width: Wd, height: H, viewBox: `0 0 ${Wd} ${H}`, class: "svg-chart lb-win", role: "img", "aria-label": T("lb_win_t") });
+    const band = (a, b, y, cls, label) => {
+      svg.appendChild(s("rect", { x: X(a), y, width: X(b) - X(a), height: 22, rx: 4, class: cls }));
+      svg.appendChild(s("text", { x: (X(a) + X(b)) / 2, y: y + 15, class: "lb-lab", "text-anchor": "middle" }, label));
+    };
+    band(-1000, 0, pad.t, "lb-ext", T("lb_win_ext"));
+    band(-700, -500, pad.t + 30, "lb-a", ARM.A);
+    band(-1000, -500, pad.t + 60, "lb-b", ARM.B);
+    band(-500, 0, pad.t + 30, "lb-crop", T("lb_win_crop"));
+    [-1000, -700, -500, 0].forEach((v) => {
+      svg.appendChild(s("line", { x1: X(v), x2: X(v), y1: pad.t, y2: H - pad.b + 4, class: "grid" }));
+      svg.appendChild(s("text", { x: X(v), y: H - pad.b + 18, class: "tick", "text-anchor": "middle" }, `${v === 0 ? 0 : `−${-v}`}`));
+    });
+    svg.appendChild(s("text", { x: Wd - pad.r, y: H - 2, class: "axis-title", "text-anchor": "end" }, T("lb_win_x")));
+    return svg;
+  }
+  function lbForest(W) { // the change of the accept-all accuracy, with its interval over the test sessions
+    const ids = BL.order, pad = { l: 46, r: 16, t: 8, b: 34 }, row = 30, H = pad.t + pad.b + row * ids.length, Wd = Math.max(280, Math.min(W, 720));
+    const lim = Math.max(1, ...ids.flatMap((id) => BL.reps[id].accept_all.ci.map(Math.abs)));
+    const x1 = Math.ceil(lim), X = scale(-x1, x1, pad.l, Wd - pad.r);
+    const svg = s("svg", { width: Wd, height: H, viewBox: `0 0 ${Wd} ${H}`, class: "svg-chart lb-forest", role: "img", "aria-label": T("lb_forest_t") });
+    ticks(-x1, x1, 6).forEach((v) => { svg.appendChild(s("line", { x1: X(v), x2: X(v), y1: pad.t, y2: H - pad.b, class: v === 0 ? "chance" : "grid" })); svg.appendChild(s("text", { x: X(v), y: H - pad.b + 16, class: "tick", "text-anchor": "middle" }, sgnL(v, 0))); });
+    svg.appendChild(s("text", { x: (pad.l + Wd - pad.r) / 2, y: H - 2, class: "axis-title", "text-anchor": "middle" }, T("lb_forest_x")));
+    ids.forEach((id, k) => {
+      const A = BL.reps[id].accept_all, y = pad.t + row * k + row / 2;
+      const g = s("g", { "data-rep": id, style: `--c:${repColor(id)}`, class: "fgroup" });
+      g.appendChild(s("text", { x: pad.l - 8, y: y + 4, class: "tick", "text-anchor": "end" }, id));
+      g.appendChild(s("line", { x1: X(A.ci[0]), x2: X(A.ci[1]), y1: y, y2: y, class: "ferr" }));
+      g.appendChild(s("circle", { cx: X(A.change.mean), cy: y, r: 4.5, class: "fdot" }));
+      g.addEventListener("pointermove", (ev) => showTip(ev, `${id} · ${repName(id)}`, [[ARM.A, pct(A.A.mean)], [ARM.B, pct(A.B.mean)], [T("lb_h_change"), `${ppL(A.change.mean)} ± ${numL(A.change.sd, 2)} pp`], [T("lb_h_ci"), ciL(A.ci)]]));
+      g.addEventListener("pointerleave", hideTip);
+      svg.appendChild(g);
+    });
+    return svg;
+  }
+  function lbPareto(id, inp, W, Y0, Y1) { // ΔAcc against the real rejected share: every observed cut of both arms, nothing interpolated
+    const pad = { l: 40, r: 10, t: 10, b: 34 }, H = 200, Wd = Math.max(220, W);
+    const X = scale(0, 100, pad.l, Wd - pad.r), Y = scale(Y0, Y1, H - pad.b, pad.t);
+    const svg = s("svg", { width: Wd, height: H, viewBox: `0 0 ${Wd} ${H}`, class: "svg-chart lb-pareto", role: "img", "aria-label": `${id} · ${T("lb_pareto_t")}` });
+    ticks(Y0, Y1, 4).forEach((v) => { svg.appendChild(s("line", { x1: pad.l, x2: Wd - pad.r, y1: Y(v), y2: Y(v), class: v === 0 ? "chance" : "grid" })); svg.appendChild(s("text", { x: pad.l - 5, y: Y(v) + 4, class: "tick", "text-anchor": "end" }, sgnL(v, 0))); });
+    [0, 50, 100].forEach((v) => svg.appendChild(s("text", { x: X(v), y: H - pad.b + 15, class: "tick", "text-anchor": "middle" }, `${v}`)));
+    svg.appendChild(s("text", { x: (pad.l + Wd - pad.r) / 2, y: H - 3, class: "axis-title", "text-anchor": "middle" }, T("lb_pareto_x")));
+    const cuts = BL.reps[id].cuts[inp];
+    for (const arm of ["b", "a"]) { // F5.19 §10's figure: 500 ms filled, 200 ms open and drawn over it; every cut × seed point
+      const g = s("g", { class: `pgroup arm-${arm}`, "data-arm": arm, style: `--c:${repColor(id)}` });
+      const M = cuts.filter((c) => c[`d_${arm}`].mean != null).map((c) => ({ x: c[`rej_${arm}`].mean, y: c[`d_${arm}`].mean })).sort((p, q) => p.x - q.x);
+      g.appendChild(s("path", { d: M.map((p, i) => `${i ? "L" : "M"}${X(p.x)},${Y(p.y)}`).join(" "), class: "pline" }));
+      cuts.forEach((c) => c[`pts_${arm}`].forEach(([x, y, seed]) => {
+        const m = s("circle", { cx: X(x), cy: Y(Math.max(Y0, Math.min(Y1, y))), r: 3.4, class: "pdot", "data-cut": c.cut, "data-seed": seed });
+        m.addEventListener("pointermove", (ev) => showTip(ev, `${id} · ${arm === "a" ? ARM.A : ARM.B}`, [[T("h_cut"), String(c.cut)], [T("h_seed"), String(seed)], [T("lb_pareto_x"), `${numL(x, 1)} %`], [T("lb_h_delta"), `${ppL(y)} pp`]]));
+        m.addEventListener("pointerleave", hideTip);
+        g.appendChild(m);
+      }));
+      svg.appendChild(g);
+    }
+    return svg;
+  }
+  const lbArmLegend = () => add(h("div", { class: "legend-row lb-arms" }),
+    add(h("span", { class: "lg" }), h("span", { class: "lg-key line arm-a" }), tn("span", {}, `${ARM.A} · ${T("lb_arm_a")}`)),
+    add(h("span", { class: "lg" }), h("span", { class: "lg-key line arm-b" }), tn("span", {}, `${ARM.B} · ${T("lb_arm_b")}`)));
+  function lbParetoGrid(inp) {
+    const vals = BL.order.flatMap((id) => BL.reps[id].cuts[inp].flatMap((c) => [...c.pts_a, ...c.pts_b].map((p) => p[1])));
+    const Y0 = Math.floor(Math.min(-1, ...vals)), Y1 = Math.ceil(Math.max(1, ...vals));
+    return add(h("div", { class: "lb-grid", "data-input": inp }), BL.order.map((id) => {
+      const host = h("div", { class: "chart-host" });
+      const fig = add(h("figure", { class: "chart lb-cell", "data-rep": id, translate: "no" }),
+        add(h("figcaption", { class: "chart-title" }), tn("span", { class: "rep-chip", style: `--c:${repColor(id)}` }, id), tn("span", {}, ` ${repName(id)}`)), host);
+      mount(host, (w) => lbPareto(id, inp, w, Y0, Y1));
+      return fig;
+    }));
+  }
+  function lbCutsTable(id, inp) {
+    const rows = BL.reps[id].cuts[inp].filter((c) => c.cut < 9).map((c) => {
+      const ex = c.ci[0] > 0 || c.ci[1] < 0;
+      return { attrs: { "data-cut": c.cut }, cells: [String(c.cut), c.bins, `${numL(c.rej_a.mean, 1)} · ${numL(c.rej_b.mean, 1)}`, `${ppL(c.d_a.mean)} · ${ppL(c.d_b.mean)}`,
+        tn("span", { class: ex ? "dcell excl" : "dcell" }, `${ppL(c.change.mean)} ± ${numL(c.change.sd, 2)}`), ciL(c.ci)] };
+    });
+    return tTable([T("h_cut"), T("lb_h_bins"), T("lb_h_rej"), T("lb_h_delta2"), T("lb_h_dchange"), T("lb_h_ci")], rows, `lb-cuts lb-cuts-${inp}`);
+  }
+  function lbEqualTable(id, inp) {
+    const rows = BL.reps[id].equal_rejection[inp].map((e) => [`${numL(e.rej, 0)} %`, `${e.sessions} · ${e.pairs}`, `${ppL(e.a)} · ${ppL(e.b)}`, `${ppL(e.change)} ± ${numL(e.sd, 2)}`, ciL(e.ci)]);
+    return tTable([T("lb_h_share"), T("lb_h_support"), T("lb_h_delta2"), T("lb_h_dchange"), T("lb_h_ci")], rows, `lb-equal lb-equal-${inp}`);
+  }
+  function lbFilterSection() {
+    const ui = { inp: "representation" };
+    const box = h("div", { class: "lb-filter", "data-input": ui.inp });
+    const seg = add(h("div", { class: "chips lb-inp", role: "radiogroup", "aria-label": T("lb_inp_label") }), BL.inputs.map((inp) =>
+      btn(esc(T(`cmp_delta_in_${inp}`)), () => { ui.inp = inp; draw(); }, "chip", { role: "radio", "data-input": inp })));
+    const body = h("div");
+    function draw() {
+      box.dataset.input = ui.inp;
+      $$("[data-input]", seg).forEach((b) => b.setAttribute("aria-checked", String(b.dataset.input === ui.inp)));
+      body.innerHTML = "";
+      add(body, lbParetoGrid(ui.inp), lbArmLegend(), tn("p", { class: "legend small" }, T("lb_pareto_legend")),
+        drawer("lb-cuts-drawer", T("lb_cuts_t"), T("lb_cuts_hint"), "lb_cuts", [...BL.order.flatMap((id) => [tn("h4", { class: "delta-h", "data-rep": id }, `${id} · ${repName(id)}`), lbCutsTable(id, ui.inp)]),
+          tn("p", { class: "legend small" }, T("lb_cuts_legend"))]),
+        drawer("lb-equal-drawer", T("lb_equal_t"), T("lb_equal_hint"), "lb_equal", [...BL.order.flatMap((id) => [tn("h4", { class: "delta-h", "data-rep": id }, `${id} · ${repName(id)}`), lbEqualTable(id, ui.inp)]),
+          tn("p", { class: "legend small" }, T("lb_equal_legend", BL.population.sessions, BL.population.sessions * BL.population.seeds.length))]));
+      mounted.forEach((m) => { if (body.contains(m.host)) redraw(m); });
+    }
+    draw();
+    return add(box, seg, body);
+  }
+  function lbStageTable(rows, cls) {
+    return tTable([T("lb_h_stage"), T("lb_h_items"), T("lb_h_items_diff"), T("lb_h_values_diff"), T("lb_h_maxdiff")],
+      rows.map((r) => ({ attrs: { "data-stage": r.stage, class: r.values_different ? "diff" : "same" }, cells: [T(`lb_stage_${r.stage}`), intL(r.items), intL(r.items_different), intL(r.values_different), r.max_abs ? numL(r.max_abs, 1) : "0"] })), cls);
+  }
+  function lbFindings() {
+    const F = BL.findings, n = BL.population.trials;
+    const card = (key, cls, kids) => add(h("article", { class: `lb-find ${cls}`, "data-find": key }), kids);
+    const chips = (ids) => add(h("span", { class: "lb-chips" }), ids.map((id) => tn("span", { class: "rep-chip", style: `--c:${repColor(id)}` }, id)));
+    return add(h("div", { class: "lb-finds" }),
+      card("invariant", "ok", [add(h("h4"), chips(F.invariant), tn("span", {}, T("lb_f_inv_t"))), tn("p", {}, T("lb_f_inv", F.invariant.join(", ")))]),
+      card("minimal", "minor", [add(h("h4"), chips(["P11"]), tn("span", {}, T("lb_f_p11_t"))),
+        tn("p", {}, T("lb_f_p11", ppL(F.p11_pp), ciL(F.p11_ci), intL(F.p11_classes[0]), intL(F.p11_classes[1]), intL(n), numL(100 * F.p11_frob, 2)))]),
+      card("sensitive", "warn", [add(h("h4"), chips(F.sensitive), tn("span", {}, T("lb_f_sens_t"))),
+        tn("p", {}, T("lb_f_sens", F.sensitive.join(", "), intL(F.sens_classes[0]), intL(F.sens_classes[1]), intL(F.sens_accept_max), ppL(F.sens_min, 1), ppL(F.sens_max, 1), F.sensitive.length))]));
+  }
+  function renderBaseline(sec) {
+    const P = BL.population, F = BL.findings;
+    sec.appendChild(add(h("div", { class: "sec-head" }), tn("h2", {}, T("lb_title")), helpBtn("lb")));
+    sec.appendChild(tn("p", { class: "summary" }, T("lb_lead", intL(P.trials), P.sessions, P.blocks, P.seeds.join(" · "))));
+    sec.appendChild(add(h("div", { class: "prelim lb-note", role: "note", translate: "no" }), tn("strong", {}, T("lb_note_t")),
+      tn("p", {}, T("lb_note", BL.report, T(`cp_st_${BL.records["RUN-0020"]}`), T(`cp_st_${BL.records["RUN-0021"]}`), intL(BL.bootstrap.draws), BL.bootstrap.seed, P.sessions))));
+    sec.appendChild(rvSection(T("lb_win_t"), "lb_win", [add(h("div", { class: "chart-host lb-win-host" }), null), tn("p", { class: "legend small" }, T("lb_win_legend"))]));
+    mount($(".lb-win-host", sec), (w) => lbWindows(w));
+    sec.appendChild(rvSection(T("lb_e1_t"), "lb_e1", [
+      add(h("div", { class: "lb-pass", "data-e1": "pass" }), tn("span", { class: "tag ok" }, `✓ ${T("lb_e1_pass")}`), tn("span", {}, T("lb_e1_lead"))),
+      lbStageTable(BL.e1.rows, "lb-e1"),
+      tn("p", {}, T("lb_b0_lead", T(`lb_stage_${BL.b0.first.stage}`), numL(F.b0_max, 1), numL(F.sd_min, 3), numL(F.sd_max, 3))),
+      lbStageTable(BL.b0.rows, "lb-b0")]));
+    sec.appendChild(rvSection(T("lb_find_t"), "lb_find", [lbFindings(), tn("p", { class: "legend small" }, T("lb_find_legend"))]));
+    const rows = BL.order.map((id) => {
+      const R = BL.reps[id], A = R.accept_all, ex = A.ci[0] > 0 || A.ci[1] < 0;
+      return { attrs: { "data-rep": id }, cells: [add(h("span"), tn("span", { class: "rep-chip", style: `--c:${repColor(id)}` }, id), tn("span", { class: "cmp-name" }, ` ${repName(id)}`)),
+        `${pct(A.A.mean)} → ${pct(A.B.mean)}`, tn("span", { class: ex ? "dcell excl" : "dcell" }, `${ppL(A.change.mean)} ± ${numL(A.change.sd, 2)}`), ciL(A.ci), seedsL(R.classes_changed),
+        R.features.equal_all ? "0" : R.features.max_frob < 1e-9 ? T("lb_rounding", R.features.max_frob.toExponential(1)) : numL(R.features.max_frob, 3),
+        `${R.iterations.nc_a} · ${R.iterations.nc_b}`] };
+    });
+    sec.appendChild(rvSection(T("lb_table_t"), "lb_table", [
+      tTable([T("h_rep"), T("lb_h_acc"), T("lb_h_change"), T("lb_h_ci"), T("lb_h_classes", intL(P.trials)), T("lb_h_frob"), T("lb_h_nc")], rows, "lb-table"),
+      tn("p", { class: "legend small" }, T("lb_table_legend", intL(BL.checks.runs))),
+      chartFigure(T("lb_forest_t"), "lb_forest", (w) => lbForest(w))]));
+    sec.appendChild(rvSection(T("lb_filter_t"), "lb_filter", [tn("p", {}, T("lb_filter_lead")), lbFilterSection()]));
+    const devRows = BL.order.flatMap((id) => BL.inputs.map((inp) => {
+      const d = BL.reps[id].dev[inp];
+      return { attrs: { "data-rep": id, "data-input": inp }, cells: [id, T(`cmp_delta_in_${inp}`), `${numL(d.A.mean, 3)} · ${numL(d.B.mean, 3)}`, `${sgnL(d.change.mean, 3)} ± ${numL(d.change.sd, 3)}`,
+        `${sgnL(d.change.range_over_block_seed_pairs[0], 3)} … ${sgnL(d.change.range_over_block_seed_pairs[1], 3)}`] };
+    }));
+    const decRows = BL.order.flatMap((id) => BL.inputs.map((inp) => {
+      const R = BL.reps[id], seq = R.accept_changed[inp], per = Object.values(seq), ncut = per[0].length;
+      const means = Array.from({ length: ncut }, (_, k) => per.reduce((a, v) => a + v[k], 0) / per.length);
+      return { attrs: { "data-rep": id, "data-input": inp }, cells: [id, T(`cmp_delta_in_${inp}`), seedsL(R.bins_changed[inp]), means.map((v) => intL(Math.round(v))).join(" · ")] };
+    }));
+    sec.appendChild(rvSection(T("lb_dev_t"), "lb_dev", [
+      tn("p", {}, T("lb_dev_lead", sgnL(F.dev_min, 3), sgnL(F.dev_max, 3))),
+      tTable([T("h_rep"), T("lb_h_input"), T("lb_h_dev"), T("lb_h_dchange"), T("lb_h_range", BL.reps[BL.order[0]].dev.representation.change.block_seed_pairs)], devRows, "lb-dev"),
+      drawer("lb-dec-drawer", T("lb_dec_t"), T("lb_dec_hint"), "lb_dec", [tTable([T("h_rep"), T("lb_h_input"), T("lb_h_bins_changed", intL(P.trials)), T("lb_h_dec_changed")], decRows, "lb-dec"),
+        tn("p", { class: "legend small" }, T("lb_dec_legend"))])]));
+    const rd = refsDrawer(XREFS.baseline, "baseline");
+    if (rd) sec.appendChild(rd);
+  }
+  // ------------------------------------------------------------------ CHG-0031: the overview of the 21 runs (F5.20 §1–§14, §16)
+  // Every figure comes from D.campaigns.claims: recomputed by the generator from its pinned artefact (campaigns.py), never
+  // copied from the report's text. RUN-0019's and RUN-0020/0021's figures come from REP and BL, checked the same way.
+  const CPc = (id) => CP.claims[id];
+  function cpF(id) { // a claim, formatted for the current language
+    const c = CPc(id);
+    if (!c) return "—";
+    if (c.kind === "count") return intL(c.v);
+    if (c.kind === "pp" || c.kind === "ci_low" || c.kind === "ci_high") return sgnL(c.v, c.d);
+    return numL(c.v, c.d);
+  }
+  const cpDisc = (id) => CP.discrepancies.some((x) => x.id === id);
+  const cpV = (id) => `${cpF(id)}${cpDisc(id) ? " †" : ""}`;
+  const cpCi = (lo, hi) => `[${cpF(lo)}; ${cpF(hi)}]`;
+  function cpCards() {
+    const F = REP && REP.campaign ? REP.campaign.findings : null, BF = BL ? BL.findings : null;
+    const go = (label, fn, attrs) => add(h("div", { class: "elem-go" }), btn(esc(label), fn, "btn btn-small btn-accent", attrs));
+    const card = (id, runs, items, extra) => add(h("article", { class: "elem-card cp-card", "data-block": id }),
+      add(h("h4"), tn("span", { class: "cp-runs" }, runs), tn("span", {}, T(`cp_b_${id}`))),
+      add(h("ul", { class: "cp-list" }), items.map(([k, ...a]) => tn("li", { "data-item": k }, T(k, ...a)))), extra || null);
+    const cards = [
+      card("events", "RUN-0001", [["cp_ev_1", cpF("ev_coincide"), cpF("ev_total")], ["cp_ev_2", cpF("ev_left"), cpF("ev_right"), cpF("ev_all")], ["cp_ev_3", cpF("ev_sessions"), cpF("ev_all")]],
+        D.elements ? go(T("x_elem", T("el_tab_datos")), () => openElem("datos", false), { "data-cp-go": "datos" }) : null),
+      card("ih", "EXP-0001 · EXP-0002", [["cp_ih_1", cpF("ih_bal_min"), cpF("ih_bal_max")], ["cp_ih_2", cpF("ih_agree"), cpF("ih_lin"), cpF("ih_all9"), cpF("ih_all9_pct")], ["cp_ih_3", cpF("r4_units")]],
+        D.elements ? go(T("x_elem", T("el_tab_modelos_ih")), () => openElem("modelos-ih", false), { "data-cp-go": "modelos-ih" }) : null),
+      card("pilot", "RUN-0005 – 0007", [["cp_pi_1", cpF("pilot_dev")], ["cp_pi_2", cpF("pilot_dmin"), cpF("pilot_dmax"), cpF("pilot_n")],
+        ["cp_pi_3", cpF("contrast_amin"), cpF("contrast_amax"), cpF("doubt_bmin"), cpF("doubt_bmax")]]),
+      card("carbase", "RUN-0008 / 0009 · F5.9", [["cp_cb_1", cpF("cb_p01"), cpF("cb_nocar"), cpF("cb_nobase"), cpF("cb_neither")],
+        ["cp_cb_2", cpF("cb_both"), cpCi("cb_both_lo", "cb_both_hi"), cpF("cb_both_units"), cpF("cb_both_blocks")], ["cp_cb_3", cpF("cb_doubt_min"), cpF("cb_doubt_max")]]),
+      card("mixing", "RUN-0010 / 0011 · F5.10", [["cp_sm_1", cpF("sm_p01_diff"), cpCi("sm_p01_lo", "sm_p01_hi"), cpF("cb_p01"), cpV("sm_p01_rand")],
+        ["cp_sm_2", cpF("sm_b1"), cpCi("sm_b1_lo", "sm_b1_hi"), cpF("sm_share"), cpCi("sm_share_lo", "sm_share_hi")]]),
+      card("random", "RUN-0012 – 0015 · F5.11 – F5.13", [["cp_rf_1", cpF("rf_accept_all"), cpF("rf_d_min"), cpF("rf_rej_min"), cpF("rf_d_max"), cpF("rf_rej_max"), cpF("rf_cuts_excl")],
+        ["cp_rf_2", cpF("var_min"), cpF("var_max")], ["cp_rf_3", cpF("inp_min"), cpF("inp_max"), cpF("inp_incl")]]),
+      card("pilots", "RUN-0016 – 0018 · F5.14 – F5.16", [["cp_pl_1", cpF("pil_p01p17")], ["cp_pl_2", cpF("pil_p06")], ["cp_pl_3", cpF("pil_leak")]],
+        REP ? go(T("bat_go_rep"), () => selectStep(BAT_STEP), { "data-cp-go": BAT_STEP }) : null),
+    ];
+    if (F) cards.push(card("campaign", "RUN-0019 · F5.17", [["cp_19_1", intL(REP.campaign.n_runs), numL(F.acc_min, 2), numL(F.acc_max, 2), F.above.join(", ")],
+      ["cp_19_2", F.ci_excl, F.ci_total, numL(F.auroc_min, 2), numL(F.auroc_max, 2)]], go(T("res_cmp"), openCmp, { "data-cp-go": "cmp" })));
+    if (BF) cards.push(card("baseline", "RUN-0020 / 0021 · F5.19 §10", [["cp_bl_1", BF.invariant.join(", "), ppL(BF.p11_pp)], ["cp_bl_2", BF.sensitive.join(", "), ppL(BF.sens_min, 1), ppL(BF.sens_max, 1)]],
+      go(T("x_baseline"), () => openView("baseline"), { "data-cp-go": "baseline" })));
+    return add(h("div", { class: "elem-grid cp-cards" }), cards);
+  }
+  function cpContrast() { // the contrast F5.20 draws between the two splits (§5–§8)
+    return add(h("div", { class: "prelim cp-contrast", role: "note", translate: "no" }), tn("strong", {}, T("cp_contrast_t")),
+      tn("p", {}, T("cp_contrast", cpF("contrast_amin"), cpF("doubt_bmax"), cpF("rf_d_min"), cpF("rf_d_max"), cpF("cb_p01"), cpF("cb_neither"), cpF("cb_both"), cpF("sm_b1"))));
+  }
+  function cpTables() {
+    const rep = (id) => (REP && REP.items[id] ? numL(REP.items[id].metrics.accept_all.mean, 3) : "—");
+    const rep500 = (id) => (BL ? numL(BL.reps[id].accept_all.B.mean, 3) : "—");
+    const others = REP ? REP.order.filter((id) => id !== REP.order[0]) : [];
+    const acc = [[T("cp_t_p01"), "", cpF("cb_p01"), "RES-0001 · F5.9 · F5.17"], [T("cp_t_nocar"), "", cpF("cb_nocar"), "F5.9"], [T("cp_t_nobase"), "", cpF("cb_nobase"), "F5.9"],
+      [T("cp_t_neither"), "", cpF("cb_neither"), "F5.9"], [T("cp_t_rand"), "", cpV("sm_p01_rand"), "F5.10"], [T("cp_t_rand_nei"), "", cpF("sm_nei_rand"), "F5.10"],
+      ...(REP ? [[T("cp_t_reps", others.join(" / ")), "", others.map(rep).join(" / "), "F5.17"]] : []),
+      ...(BL ? [[T("cp_t_reps500", others.join(" / ")), "", `${others.map(rep500).join(" / ")} (P01 ${rep500("P01")})`, "F5.19 §10"]] : [])];
+    const n = intL(REP ? REP.campaign.trials : 3461);
+    acc.forEach((r) => { r[1] = n; });
+    const F = REP && REP.campaign ? REP.campaign.findings : null;
+    const filt = [[T("cp_t_f_pilot"), T("cp_t_f_pilot_v", cpF("pilot_dmin"), cpF("pilot_dmax")), "RUN-0005"],
+      ...(F ? [[T("cp_t_f_temporal"), T("cp_t_f_temporal_v", F.ci_excl, F.ci_total), "F5.17"]] : []),
+      [T("cp_t_f_random"), T("cp_t_f_random_v", cpF("rf_d_min"), cpF("rf_rej_min"), cpF("rf_d_max"), cpF("rf_rej_max")), "F5.11"],
+      [T("cp_t_f_variants"), T("cp_t_f_variants_v", cpF("var_min"), cpF("var_max")), "F5.12 · F5.13"]];
+    const au = [...(F ? [[T("cp_t_a_filter"), `${numL(F.auroc_min, 3)} – ${numL(F.auroc_max, 3)}`, "F5.17"]] : []),
+      [T("cp_t_a_doubt"), `${cpF("cb_doubt_min")} – ${cpF("cb_doubt_max")}`, "RUN-0007 · F5.9"]];
+    return [
+      tn("h4", { class: "delta-h" }, T("cp_t_acc")), tTable([T("cp_h_setting"), T("cp_h_pop"), T("cp_h_acc"), T("cp_h_src")], acc, "cp-acc"),
+      tn("h4", { class: "delta-h" }, T("cp_t_filter")), tTable([T("cp_h_setting"), T("cp_h_delta"), T("cp_h_src")], filt, "cp-filter"),
+      tn("h4", { class: "delta-h" }, T("cp_t_auroc")), tTable([T("cp_h_score"), T("cp_h_auroc"), T("cp_h_src")], au, "cp-auroc")];
+  }
+  function renderCampaigns(sec) {
+    sec.appendChild(add(h("div", { class: "sec-head" }), tn("h2", {}, T("cp_title", CP.n_runs)), helpBtn("cp")));
+    sec.appendChild(tn("p", { class: "summary" }, T("cp_lead", CP.n_runs)));
+    sec.appendChild(add(h("div", { class: "prelim cp-note", role: "note", translate: "no" }), tn("strong", {}, T("cp_note_t")), tn("p", {}, T("cp_note", CP.n_claims, CP.n_files))));
+    const rows = CP.rows.map((r) => ({ attrs: { "data-run": r.runs[0] }, cells: [r.label, r.date, T(`cp_q_${r.runs[0].slice(4)}`), r.record, T(`cp_st_${r.status}`)] }));
+    sec.appendChild(rvSection(T("cp_chrono_t"), "cp_chrono", [tTable([T("cp_h_run"), T("cp_h_date"), T("cp_h_question"), T("cp_h_record"), T("cp_h_status")], rows, "cp-chrono"),
+      tn("p", { class: "legend small" }, T("cp_chrono_legend", CP.n_runs))]));
+    sec.appendChild(rvSection(T("cp_find_t"), "cp_find", [cpContrast(), cpCards()]));
+    sec.appendChild(rvSection(T("cp_cross_t"), "cp_cross", cpTables()));
+    sec.appendChild(rvSection(T("cp_open_t"), "cp_open", [add(h("ul", { class: "cp-open" }), Array.from({ length: CP.open_items }, (_, k) => tn("li", { "data-open": k + 1 }, T(`cp_open_${k + 1}`))))]));
+    if (CP.discrepancies.length) sec.appendChild(add(h("div", { class: "legend small cp-disc", translate: "no" }),
+      CP.discrepancies.map((x) => tn("p", { "data-disc": x.id }, T("cp_disc", numL(Number(x.report), CPc(x.id).d), numL(Number(x.value), CPc(x.id).d))))));
+    const rd = refsDrawer(XREFS.campaigns, "campaigns");
+    if (rd) sec.appendChild(rd);
   }
   // ------------------------------------------------------------------ the representation as the pipeline's global state (DEC-0085)
   // P01 shows RUN-0004, the full benchmark (9 models × 8 outer blocks × 3 seeds). Any other representation shows, inside
@@ -3424,7 +3686,8 @@
   function overview() { state.block = null; state.step = null; state.debug = false; state.view = null; state.elem = null; state.back = null; render(); window.scrollTo(0, 0); }
   function openBlock(id) { state.block = id; state.step = null; state.debug = false; state.view = null; state.elem = null; state.back = null; render(); }
   function openRep(id) { state.rep = id; state.route = null; selectStep(BAT_STEP); window.scrollTo(0, 0); }
-  function openCmp() { state.view = "cmp"; state.block = null; state.step = null; state.debug = false; state.route = null; state.elem = null; state.back = null; render(); window.scrollTo(0, 0); }
+  function openView(v) { state.view = v; state.block = null; state.step = null; state.debug = false; state.route = null; state.elem = null; state.back = null; render(); window.scrollTo(0, 0); }
+  function openCmp() { openView("cmp"); }
   function selectStep(id, opts = {}) {
     state.step = id; state.block = D.steps[id].block; state.debug = false; state.view = null; state.elem = null; state.back = opts.back || null;
     if (state.route && opts.from !== "route") {
@@ -3465,7 +3728,7 @@
   function readHash(raw = location.hash) {
     const p = new URLSearchParams(String(raw).replace(/^#/, ""));
     state.debug = p.get("v") === "debug" && !!D.debug;
-    state.view = REP && p.get("v") === "cmp" ? "cmp" : null;
+    state.view = VIEWS.includes(p.get("v")) ? p.get("v") : null;
     state.rep = REP && REP.items[p.get("rep")] ? p.get("rep") : (state.rep || (REP ? REP.order[0] : null));
     state.block = blockOf[p.get("b")] ? p.get("b") : null;
     state.step = D.steps[p.get("s")] ? p.get("s") : null;
@@ -3796,6 +4059,76 @@
         flush();
         const root = $(tg.startsWith("elem:") ? "#elem-panel" : "#detail");
         for (const g of gs) expect(!!$(`.refs-drawer .ref-gap[data-gap="${g.id}"]`, root) && $(`.ref-gap[data-gap="${g.id}"]`, root).textContent.includes(pick(g.text)), `bibliography: note ${g.id} in ${tg}`);
+      }
+      overview(); flush();
+    }
+    if (BL) { // CHG-0031: the baseline-length view (RUN-0020 / RUN-0021, F5.19 §10)
+      overview(); flush();
+      click($('#nav .nav-mode[data-mode="synth"]'), "synthesis mode"); flush();
+      const tab = $('#nav .nav-tab[data-tab="baseline"]');
+      expect(!!tab, "baseline: a tab of the synthesis mode");
+      if (tab) { click(tab, "baseline tab"); flush(); }
+      const v = $("#rep-view"), F = BL.findings;
+      expect(state.view === "baseline" && !v.hidden && v.dataset.view === "baseline" && writeHash.last.includes("v=baseline") &&
+        $('#nav .nav-tab[data-tab="baseline"]').getAttribute("aria-selected") === "true", "baseline: open, selected and in the address");
+      expect($$(".lb-e1 tbody tr", v).length === BL.e1.rows.length && $$(".lb-e1 tbody tr.same", v).length === BL.e1.rows.length && !!$('[data-e1="pass"]', v), "baseline: E1 bit for bit at every stage");
+      expect($$(".lb-b0 tbody tr.diff", v).length === BL.b0.rows.filter((r) => r.values_different).length && $$(".lb-b0 tbody tr.diff", v).length > 0, "baseline: B-0 marks the stages that differ");
+      expect($$(".lb-find", v).length === 3 && F.invariant.every((id) => $('.lb-find[data-find="invariant"]', v).textContent.includes(id)) &&
+        F.sensitive.every((id) => $('.lb-find[data-find="sensitive"]', v).textContent.includes(id)) && $('.lb-find[data-find="sensitive"]', v).textContent.includes(ppL(F.sens_min, 1)) &&
+        $('.lb-find[data-find="minimal"]', v).textContent.includes(ciL(F.p11_ci)), "baseline: the invariant, the minimal and the sensitive representations, with their figures");
+      BL.order.forEach((id) => {
+        const R = BL.reps[id], row = $(`.lb-table tr[data-rep="${id}"]`, v);
+        expect(!!row && row.children[2].textContent === `${ppL(R.accept_all.change.mean)} ± ${numL(R.accept_all.change.sd, 2)}` && row.children[3].textContent === ciL(R.accept_all.ci) &&
+          row.children[4].textContent === seedsL(R.classes_changed), `baseline: ${id}: change, interval and classes changed per seed`);
+      });
+      expect($$(".lb-forest .fgroup", v).length === BL.order.length, "baseline: the interval chart, one line per representation");
+      for (const inp of BL.inputs) {
+        const b = $(`.lb-inp [data-input="${inp}"]`, v);
+        if (b) { click(b, `baseline input ${inp}`); flush(); }
+        const figs = $$(".lb-grid .lb-cell", v);
+        expect($(".lb-filter", v).dataset.input === inp && figs.length === BL.order.length && figs.every((f) => {
+          const cs = BL.reps[f.dataset.rep].cuts[inp];
+          return $$(".arm-a .pdot", f).length === cs.reduce((a, c) => a + c.pts_a.length, 0) && $$(".arm-b .pdot", f).length === cs.reduce((a, c) => a + c.pts_b.length, 0);
+        }), `baseline: ${inp}: six Pareto panels with every observed cut × seed point of both arms`);
+        expect($$(".lb-cuts-drawer table", v).length === BL.order.length && $$(".lb-cuts-drawer tbody tr", v).length === BL.order.length * 9 &&
+          $$(".lb-equal-drawer tbody tr", v).length === BL.order.reduce((a, id) => a + BL.reps[id].equal_rejection[inp].length, 0), `baseline: ${inp}: the ten cuts and the estimates at equal rejection`);
+      }
+      expect($$(".lb-dev tbody tr", v).length === BL.order.length * BL.inputs.length && $$(".lb-dec tbody tr", v).length === BL.order.length * BL.inputs.length, "baseline: development concordance and decisions per representation and input");
+      expect(!!$('.refs-drawer .ref-card[data-ref="alday2019-baseline-difficulties"]', v), "baseline: Alday (2019)'s warning in its references");
+      selectStep("p2"); flush();
+      const x = $('#detail [data-xlink="baseline"]');
+      expect(!!x, "baseline: step p2 links to the view");
+      if (x) { click(x, "p2 → baseline"); flush(); }
+      expect(state.view === "baseline", "baseline: opened from p2");
+      if (D.elements) {
+        openElem("preprocesado", false); flush();
+        const y = $('#elem-panel [data-open-view="baseline"]');
+        expect(!!y, "baseline: linked from the preprocessing sheet");
+        if (y) { click(y, "preprocessing sheet → baseline"); flush(); }
+        expect(state.view === "baseline", "baseline: opened from the preprocessing sheet");
+      }
+      overview(); flush();
+    }
+    if (CP) { // CHG-0031: the overview of the 21 runs (F5.20)
+      overview(); flush();
+      openView("campaigns"); flush();
+      const v = $("#rep-view");
+      expect(state.view === "campaigns" && v.dataset.view === "campaigns" && writeHash.last.includes("v=campaigns") &&
+        $('#nav .nav-tab[data-tab="campaigns"]').getAttribute("aria-selected") === "true", "campaigns: open, selected and in the address");
+      expect($$(".cp-chrono tbody tr", v).length === CP.rows.length && CP.rows.reduce((a, r) => a + r.runs.length, 0) === CP.n_runs &&
+        CP.rows.every((r) => $(`.cp-chrono tr[data-run="${r.runs[0]}"]`, v).children[4].textContent === T(`cp_st_${r.status}`)), `campaigns: chronology of the ${CP.n_runs} runs with each record's status`);
+      expect($$(".cp-card", v).length === 7 + (REP ? 1 : 0) + (BL ? 1 : 0) && $$(".cp-card li", v).every((li) => !/—/.test(li.textContent)), "campaigns: one card per experimental block, every figure present");
+      expect($(".cp-contrast", v).textContent.includes(cpF("cb_both")) && $(".cp-contrast", v).textContent.includes(cpF("contrast_amin")), "campaigns: the contrast between the two splits");
+      expect($$(".cp-acc tbody tr", v).length === 6 + (REP ? 1 : 0) + (BL ? 1 : 0) && $$(".cp-filter tbody tr", v).length === 3 + (REP ? 1 : 0) && $$(".cp-auroc tbody tr", v).length === 1 + (REP ? 1 : 0),
+        "campaigns: the three cross-experiment tables");
+      expect($$(".cp-open li", v).length === CP.open_items && $$(".cp-disc [data-disc]", v).length === CP.discrepancies.length &&
+        CP.discrepancies.every((x) => $(".cp-acc", v).textContent.includes(`${cpF(x.id)} †`)), "campaigns: open points, and the figures where the report's rounding differs marked †");
+      for (const go of ["cmp", "baseline"]) {
+        const b = $(`.cp-card [data-cp-go="${go}"]`, v);
+        if (!b) continue;
+        click(b, `campaigns → ${go}`); flush();
+        expect(state.view === go, `campaigns: a card opens ${go}`);
+        openView("campaigns"); flush();
       }
       overview(); flush();
     }
@@ -4359,6 +4692,8 @@
         openCmp(); flush(); i18nFlush(); left += check($("#rep-view"), `${L}: comparison`); overflow(`${L}: comparison`);
         overview(); flush();
       }
+      if (BL) { openView("baseline"); flush(); $$("#rep-view details").forEach((d) => { d.open = true; }); i18nFlush(); left += check($("#rep-view"), `${L}: baseline`); overflow(`${L}: baseline`); overview(); flush(); }
+      if (CP) { openView("campaigns"); flush(); i18nFlush(); left += check($("#rep-view"), `${L}: campaigns`); overflow(`${L}: campaigns`); overview(); flush(); }
       for (const r of D.routes) { startRoute(r.id); i18nFlush(); left += check($("#routebar"), `${L}: routebar`); routeGo(1); i18nFlush(); left += check($("#routebar"), `${L}: routebar`); }
       state.route = null;
       openSearch(); $("#search-input").value = "zscore"; $("#search-input").dispatchEvent(new Event("input")); i18nFlush();

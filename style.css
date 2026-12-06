@@ -1121,3 +1121,41 @@ details.drawer.in-tab > .dr-inner { padding: 0; }
 .delta-table td { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .dcell.excl, .cmp-table td.excl { font-weight: 600; color: var(--text); text-decoration: underline; text-decoration-color: var(--glow); }
 .cmp-table td.warn, .bat-fit tr.nc td { color: var(--warn); }
+
+/* CHG-0031: baseline length (200 vs 500 ms) and the overview of the 21 runs */
+.lb-win .lb-ext { fill: var(--surface-2); stroke: var(--line); }
+.lb-win .lb-a, .lb-win .lb-b { fill: none; stroke: var(--text); stroke-width: 1.4; }
+.lb-win .lb-b { stroke-dasharray: 5 3; }
+.lb-win .lb-crop { fill: var(--surface-2); stroke: var(--accent); stroke-width: 1.4; }
+.lb-win .lb-lab { font-size: 11px; fill: var(--text); }
+.lb-pass { display: flex; flex-wrap: wrap; align-items: baseline; gap: .5rem; margin: .2rem 0 .5rem; }
+.lb-e1 tr.same td, .lb-b0 tr.same td { color: var(--muted); }
+.lb-b0 tr.diff td:first-child { font-weight: 600; }
+.lb-finds { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr)); gap: 10px; margin: .3rem 0; }
+.lb-find { border: 1px solid var(--line); border-left: 3px solid var(--muted); border-radius: 3px; background: var(--surface); padding: .55rem .75rem; min-width: 0; }
+.lb-find.ok { border-left-color: var(--ok, var(--accent)); }
+.lb-find.minor { border-left-color: var(--accent); }
+.lb-find.warn { border-left-color: var(--warn); }
+.lb-find h4 { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; margin: 0 0 .3rem; font-size: .92rem; }
+.lb-find p { margin: 0; font-size: .88rem; line-height: 1.45; }
+.lb-chips { display: inline-flex; flex-wrap: wrap; gap: 4px; }
+.fgroup .ferr { stroke: var(--c); stroke-width: 2.4; stroke-linecap: round; }
+.fgroup .fdot { fill: var(--c); stroke: var(--surface); stroke-width: 1.5; }
+.lb-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(250px, 100%), 1fr)); gap: 10px; margin: .4rem 0; }
+.lb-cell { margin: 0; min-width: 0; }
+.lb-cell .chart-title { display: flex; align-items: center; gap: .3rem; font-size: .85rem; }
+.pgroup .pline { fill: none; stroke: var(--c); stroke-width: 1.6; opacity: .8; }
+.pgroup.arm-b .pline { stroke-dasharray: 5 3; }
+.pgroup.arm-b .pdot { fill: var(--c); stroke: var(--surface); stroke-width: 1; opacity: .75; }
+.pgroup.arm-a .pdot { fill: var(--surface); stroke: var(--c); stroke-width: 1.6; fill-opacity: 0; }
+.lb-arms .lg-key.arm-a { width: 16px; height: 0; border-top: 2px solid var(--text); background: none; }
+.lb-arms .lg-key.arm-b { width: 16px; height: 0; border-top: 2px dashed var(--text); background: none; }
+.lb-inp { margin: .2rem 0 .4rem; }
+.cp-contrast { margin-bottom: .7rem; }
+.cp-card h4 { display: flex; flex-direction: column; gap: .1rem; margin: 0 0 .35rem; font-size: .95rem; }
+.cp-card .cp-runs { font-size: .74rem; letter-spacing: .04em; color: var(--muted); font-family: var(--mono, monospace); }
+.cp-list { margin: 0; padding-left: 1.1rem; font-size: .88rem; line-height: 1.45; }
+.cp-list li + li { margin-top: .25rem; }
+.cp-open { padding-left: 1.2rem; line-height: 1.5; }
+.cp-disc { margin-top: .6rem; }
+.cp-chrono td:nth-child(3) { min-width: 16rem; }
