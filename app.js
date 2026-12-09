@@ -15,7 +15,7 @@
   const blockOf = Object.fromEntries(D.blocks.map((b) => [b.id, b]));
   const ORDER = D.blocks.flatMap((b) => b.paths.flatMap((p) => p.steps));
   const KIND = { caller: "Lo llama", delegate: "Delega en", config: "Configuración", input: "Recibe de una etapa anterior", output: "Produce" };
-  const state = { block: null, step: null, route: null, ri: 0, debug: false, view: null, rep: null, elem: null, hs: null, back: null, lastTour: null, lastElem: null };
+  const state = { block: null, step: null, route: null, ri: 0, debug: false, view: null, rep: null, elem: null, hs: null, back: null, lastTour: null, lastElem: null, ds: null, sb: "home", sc: "signal" };
   const mounted = []; // charts to redraw on resize
   const SVGNS = "http://www.w3.org/2000/svg";
 
@@ -1947,6 +1947,9 @@
       mounted.push(entry);
       requestAnimationFrame(() => { host.innerHTML = ""; host.appendChild(renderFlow(host)); });
       add(map, tourBar());
+      // CHG-0032 / CHG-0033: the synthetic check and the external benchmark, one click away, below the flow (which stays on the first screen)
+      const cs = [dsCard("home"), bcCard("home")].filter(Boolean);
+      if (cs.length) map.appendChild(add(h("div", { class: "ds-cards" }), cs));
       return;
     }
     const b = blockOf[state.block], bi = D.blocks.indexOf(b), k = counts(b);
@@ -2248,6 +2251,7 @@
   // Every number shown comes from data.js (the run's configuration and artefacts, the representation runs) or from a
   // visual of a pipeline step reused as it is; the texts are curated in content.toml ([ui.el_*], four languages).
   const ELEMS = ["datos", "preprocesado", "representaciones", "modelos-ih", "metricas"];
+  const ELEM_PAGE = { datos: "carga", preprocesado: "pre", representaciones: "train", "modelos-ih": "train", metricas: "eval" }; // CHG-0033
   const ekey = (id) => id.replace(/-/g, "_");
   function openElem(id, scroll = true, back = null, y) {
     state.elem = id; state.block = null; state.step = null; state.debug = false; state.view = null; state.route = null; state.back = back;
@@ -2697,12 +2701,24 @@
       }) : null);
     const tabs = h("div", { class: "nav-tabs", role: "tablist", "aria-label": T(synth ? "nav_elems" : "nav_blocks") });
     const num = (i) => tn("span", { class: "bn" }, String(i));
+    if (altDs()) { // CHG-0032 / CHG-0033: the dataset's own pages (Synth-E2E, BCI III); the five blocks keep their names and order
+      const shome = state.sb === "home";
+      nav.dataset.mode = shome ? "home" : "tour";
+      const sm = add(h("div", { class: "nav-modes", role: "tablist", "aria-label": T("nav_label") }),
+        tabBtn({ class: "nav-mode nav-home", "data-mode": "home" }, [tn("span", {}, T(dsK("page_home")))], shome, () => syGo("home")),
+        tabBtn({ class: "nav-mode", "data-mode": "tour" }, [tn("span", {}, T(dsK("nav_mode")))], !shome, () => { if (shome) syGo(SY_BLOCKS[0]); }));
+      const st = h("div", { class: "nav-tabs", role: "tablist", "aria-label": T("nav_blocks") });
+      SY_BLOCKS.forEach((b, i) => st.appendChild(tabBtn({ class: "nav-tab", "data-tab": `sy-${b}`, "data-sb": b }, [num(i + 1), tn("span", {}, trString(blockOf[b].title))], state.sb === b, () => syGo(b))));
+      st.appendChild(tabBtn({ class: "nav-tab", "data-tab": "sy-cmp", "data-sb": "cmp" }, [tn("span", {}, T(dsK("nav_cmp")))], state.sb === "cmp", () => syGo("cmp")));
+      nav.appendChild(add(h("div", { class: "nav-in" }), sm, shome ? null : st));
+      return;
+    }
     if (!synth) {
       D.blocks.forEach((b, i) => tabs.appendChild(tabBtn({ class: "nav-tab", "data-tab": b.id, "data-block": b.id }, [num(i + 1), tn("span", {}, trString(b.title))], state.block === b.id, () => openBlock(b.id))));
     } else {
       if (D.elements) ELEMS.forEach((id, i) => tabs.appendChild(tabBtn({ class: "nav-tab elem-tab", "data-tab": id, "data-elem": id, id: `elem-tab-${id}`, "aria-controls": "elem-panel" },
         [num(i + 1), tn("span", {}, T(`el_tab_${ekey(id)}`))], state.elem === id, () => openElem(id, false))));
-      if (REP) tabs.appendChild(tabBtn({ class: "nav-tab", "data-tab": "cmp" }, [tn("span", {}, T("nav_cmp"))], state.view === "cmp", openCmp));
+      if (REP && filterOn()) tabs.appendChild(tabBtn({ class: "nav-tab", "data-tab": "cmp" }, [tn("span", {}, T("nav_cmp"))], state.view === "cmp", openCmp));
       if (BL) tabs.appendChild(tabBtn({ class: "nav-tab", "data-tab": "baseline" }, [tn("span", {}, T("nav_baseline"))], state.view === "baseline", () => openView("baseline")));
       if (CP) tabs.appendChild(tabBtn({ class: "nav-tab", "data-tab": "campaigns" }, [tn("span", {}, T("nav_campaigns", CP.n_runs))], state.view === "campaigns", () => openView("campaigns")));
     }
@@ -2725,7 +2741,7 @@
   const PATH_OF = {}; // step → [block index, path index]
   D.blocks.forEach((b, bi) => b.paths.forEach((p, pi) => p.steps.forEach((sid) => { PATH_OF[sid] = [bi, pi]; })));
   function tourIndex() { // the position in TOUR; a block opened without a step sits just before the block's first step
-    if (state.debug || state.elem) return null;
+    if (state.debug || state.elem || altDs()) return null;
     if (VIEWS.includes(state.view)) return TOUR.indexOf(state.view);
     if (state.step) return TOUR.indexOf(state.step);
     if (state.block) return TOUR.indexOf(blockOf[state.block].paths[0].steps[0]) - 0.5;
@@ -2964,6 +2980,7 @@
     sec.appendChild(add(h("div", { class: "sec-head" }), tn("h2", {}, T("cmp_title")), helpBtn("cmp")));
     sec.appendChild(tn("p", { class: "summary" }, T("cmp_lead")));
     sec.appendChild(prelimNote());
+    if (DS && BC) sec.appendChild(rvSection(T("ds_cmp_t"), "ds_cmp", [tn("p", {}, T("ds_cmp_lead")), ...dsSideBySide(), bcCard("cmp")])); // CHG-0033
     const head = [T("h_rep"), T("m_status"), T("m_runs"), T("m_dims"), T("m_accept_all"), T("m_vs_p01"), T("m_half"), T("m_dev"), T("m_nconv"), T("m_auroc"), T("m_minutes")];
     const F = CAMP() ? REP.campaign.findings : null;
     const rows = ids.map((id) => {
@@ -2989,6 +3006,7 @@
       chartFigure(T("bars_title"), "m_accept_all", (w) => barsChart(ids, w)),
       add(h("figure", { class: "chart", translate: "no" }), add(h("figcaption", { class: "chart-title" }), tn("span", {}, T("cost_title")), helpBtn("cmp_cost")), costBars(ids))));
     if (CAMP()) sec.appendChild(deltaTables(ids));
+    { const c = dsCard("cmp"); if (c) sec.appendChild(c); } // CHG-0032: the same route on data with a known answer
     const rd = refsDrawer(XREFS.cmp, "cmp");
     if (rd) sec.appendChild(rd);
   }
@@ -3260,6 +3278,600 @@
       CP.discrepancies.map((x) => tn("p", { "data-disc": x.id }, T("cp_disc", numL(Number(x.report), CPc(x.id).d), numL(Number(x.value), CPc(x.id).d))))));
     const rd = refsDrawer(XREFS.campaigns, "campaigns");
     if (rd) sec.appendChild(rd);
+  }
+  // ------------------------------------------------------------------ CHG-0032: the Dataset / Benchmark selector and Synth-E2E (RUN-0023, F5.22)
+  // The interface reads a dataset's profile (D.datasets: sessions, blocks, rate, channels, window, filter campaign,
+  // representations), never a constant of ds006890. Synth-E2E's figures come from D.synth, which the generator recomputes
+  // from the check's pinned artefacts (synth.py) and checks against the independent audit and F5.22's text.
+  const DS = D.datasets && D.datasets.order && D.datasets.order.length > 1 ? D.datasets : null;
+  const SY = D.synth || null;
+  const SY_BLOCKS = ["carga", "pre", "train", "eval", "res"].filter((b) => blockOf[b]);
+  const SY_PAGES = ["home", ...SY_BLOCKS, "cmp"];
+  const synthDs = () => !!DS && !!SY && state.ds === "synth";
+  const dsProfile = (id = state.ds) => (DS && DS.items[id] ? DS.items[id].profile : null);
+  const filterOn = (id = state.ds) => { const p = dsProfile(id); return p ? !!p.has_filter_campaign : !!REP; };
+  const syCase = () => SY.cases[state.sc];
+  const syIns = { inp: "representation", trial: 1 };
+  const SUP = { "-": "⁻", 0: "⁰", 1: "¹", 2: "²", 3: "³", 4: "⁴", 5: "⁵", 6: "⁶", 7: "⁷", 8: "⁸", 9: "⁹" };
+  const expL = (v, d = 1) => { if (!v) return "0"; const e = Math.floor(Math.log10(Math.abs(v))); return `${numL(v / 10 ** e, d)}·10${String(e).split("").map((c) => SUP[c]).join("")}`; };
+  const msL = (v) => (v < 0 ? `−${-v}` : String(v));
+  const chRange = (L) => `${L[0]}–${L[L.length - 1]}`;
+  function setDs(id) {
+    if (!DS || !DS.items[id]) return;
+    state.ds = id; state.sb = "home";
+    state.block = null; state.step = null; state.view = null; state.elem = null; state.debug = false; state.route = null; state.back = null;
+    render(); window.scrollTo(0, 0);
+  }
+  function syGo(b) { state.sb = SY_PAGES.includes(b) ? b : "home"; render(); if (!window.__selftest) window.scrollTo(0, 0); }
+  function renderDsSelect() {
+    const wrap = $("#ds-wrap"), badge = $("#ds-badge");
+    if (!DS) { wrap.hidden = true; badge.hidden = true; return; }
+    wrap.hidden = false;
+    $("#ds-label").textContent = T("ds_label");
+    const sel = $("#ds-select");
+    sel.innerHTML = "";
+    DS.order.forEach((id) => sel.appendChild(h("option", { value: id }, esc(T(DS.items[id].label_key)))));
+    sel.value = state.ds;
+    const hb = $("#ds-wrap button.help");
+    if (hb) hb.remove();
+    withHelp(wrap, "ds_selector");
+    badge.hidden = !altDs();
+    badge.textContent = bciDs() ? T("ds_bci3_badge") : synthDs() ? T("ds_synth_badge") : "";
+    badge.dataset.ds = state.ds || "";
+  }
+  const dsSummary = (id) => { // one line of the profile: what the interface may assume about the dataset
+    const p = dsProfile(id);
+    return T("ds_profile", p.n_sessions, p.n_blocks, numL(p.sampling_rate_hz, 0), p.n_channels, `${msL(p.window_ms[0])}`, p.window_ms[1],
+      intL(p.trials), `${p.split.initial_train}|${p.split.validation}|${p.split.test}`, p.available_representations.join(" · "), p.seeds.length ? p.seeds.join(" · ") : "—");
+  };
+  // ---- charts
+  const SY_CLS = { left_button: "sy-left", right_button: "sy-right" };
+  function syLines(series, opt, W) { // lines over the trial's time (ms); shaded windows; y in µV or SD
+    const Wd = Math.max(200, Math.min(W, opt.max || 420)), pad = { l: 40, r: 8, t: 16, b: 26 }, H = opt.h || 150;
+    const n = series[0].v.length, t0 = opt.t0, dt = 1000 / SY.design.fs, t1 = t0 + n * dt;
+    const all = series.flatMap((x) => x.v);
+    const lim = opt.lim || Math.max(1e-9, ...all.map(Math.abs));
+    const Y0 = opt.lo ?? -lim, Y1 = opt.hi ?? lim;
+    const X = scale(t0, t1, pad.l, Wd - pad.r), Y = scale(Y0, Y1, H - pad.b, pad.t);
+    const svg = s("svg", { width: Wd, height: H, viewBox: `0 0 ${Wd} ${H}`, class: "svg-chart sy-lines", role: "img", "aria-label": opt.label || "" });
+    (opt.bands || []).forEach(([a, b, cls]) => { if (b > t0 && a < t1) svg.appendChild(s("rect", { x: X(Math.max(a, t0)), y: pad.t, width: X(Math.min(b, t1)) - X(Math.max(a, t0)), height: H - pad.b - pad.t, class: `sy-band ${cls}` })); });
+    ticks(Y0, Y1, 4).forEach((v) => { svg.appendChild(s("line", { x1: pad.l, x2: Wd - pad.r, y1: Y(v), y2: Y(v), class: v === 0 ? "chance" : "grid" })); svg.appendChild(s("text", { x: pad.l - 4, y: Y(v) + 4, class: "tick", "text-anchor": "end" }, fmt(v, 3))); });
+    [t0, Math.round((t0 + t1) / 2 / 100) * 100, t1].forEach((v) => svg.appendChild(s("text", { x: X(v), y: H - pad.b + 14, class: "tick", "text-anchor": "middle" }, v === 0 ? "0" : v < 0 ? `−${-v}` : String(v))));
+    series.forEach((x) => svg.appendChild(s("path", { d: x.v.map((v, i) => `${i ? "L" : "M"}${X(t0 + i * dt).toFixed(1)},${Y(Math.max(Y0, Math.min(Y1, v))).toFixed(1)}`).join(" "), class: `sy-line ${x.cls}`, "data-series": x.key })));
+    if (opt.unit) svg.appendChild(s("text", { x: 4, y: 10, class: "axis-title" }, opt.unit));
+    return svg;
+  }
+  const STAGE_T0 = (st) => SY.design.t0_ms[st];
+  const BANDS = () => [[-700, -500, "sy-b-base"], [SY.design.decoy.window_ms[0], SY.design.decoy.window_ms[1], "sy-b-decoy"], [SY.design.signal.window_ms[0], SY.design.signal.window_ms[1], "sy-b-signal"]];
+  const syClassLegend = (labels) => add(h("div", { class: "legend-row sy-legend" }),
+    ["left_button", "right_button"].map((cl) => add(h("span", { class: "lg" }), h("span", { class: `lg-key line ${SY_CLS[cl]}` }), tn("span", {}, labels ? labels[cl] : T(`sy_cl_${cl}`)))),
+    [["sy-b-signal", "sy_band_signal"], ["sy-b-decoy", "sy_band_decoy"], ["sy-b-base", "sy_band_base"]].map(([c, k]) => add(h("span", { class: "lg" }), h("span", { class: `lg-key box ${c}` }), tn("span", {}, T(k)))));
+  function syStageGrid() { // class means of CH03, CH19 and the Left_Sheet mean at the four stages, by the case's labels
+    const C = SY.curves[state.sc], stages = ["trials", "reference", "baseline", "crop"], rows = ["CH03", "CH19", "left_mean"];
+    const grid = h("div", { class: "sy-grid", "data-case": state.sc });
+    rows.forEach((r) => {
+      const lim = Math.max(1, ...stages.flatMap((st) => [...C[st][r].left_button, ...C[st][r].right_button].map(Math.abs)));
+      grid.appendChild(tn("div", { class: "sy-grid-row" }, r === "left_mean" ? T("sy_left_mean") : r));
+      stages.forEach((st) => {
+        const host = h("div", { class: "chart-host" });
+        grid.appendChild(add(h("figure", { class: "chart sy-cell", "data-row": r, "data-stage": st, translate: "no" }), tn("figcaption", { class: "chart-title" }, T(`sy_stage_${st}`)), host));
+        mount(host, (w) => syLines(["left_button", "right_button"].map((cl) => ({ key: cl, v: C[st][r][cl], cls: SY_CLS[cl] })), { t0: STAGE_T0(st), lim, bands: BANDS(), unit: "µV", max: 300, h: 130, label: `${r} · ${T(`sy_stage_${st}`)}` }, w));
+      });
+    });
+    return grid;
+  }
+  function syCalendar(W) { // sessions × outer blocks: the roles of each session, read from the split and the block plans
+    const F = SY.folds, sess = dsProfile("synth").sessions, pad = { l: 64, r: 8, t: 22, b: 8 }, rowH = 26;
+    const Wd = Math.max(300, Math.min(W, 860)), cw = (Wd - pad.l - pad.r) / sess.length, H = pad.t + pad.b + rowH * F.length;
+    const svg = s("svg", { width: Wd, height: H, viewBox: `0 0 ${Wd} ${H}`, class: "svg-chart sy-cal", role: "img", "aria-label": T("sy_cal_t") });
+    sess.forEach((x, j) => { if (j % 2 === 0 || cw > 30) svg.appendChild(s("text", { x: pad.l + cw * (j + 0.5), y: pad.t - 8, class: "tick", "text-anchor": "middle" }, x.replace(/^day0?/, ""))); });
+    F.forEach((f, i) => {
+      const y = pad.t + rowH * i;
+      svg.appendChild(s("text", { x: pad.l - 6, y: y + rowH / 2 + 4, class: "tick", "text-anchor": "end" }, T("sy_cal_block", f.block)));
+      sess.forEach((x, j) => {
+        const role = f.test.includes(x) ? "test" : f.development.includes(x) ? "dev" : f.predictor_fit.includes(x) ? "pfit" : f.train.includes(x) ? "train" : "none";
+        const r = s("rect", { x: pad.l + cw * j + 1, y: y + 2, width: Math.max(2, cw - 2), height: rowH - 4, rx: 3, class: `sy-cal-${role}`, "data-session": x, "data-block": f.block, "data-role": role });
+        r.addEventListener("pointermove", (ev) => showTip(ev, `${x} · ${T("sy_cal_block", f.block)}`, [[T("sy_cal_role"), T(`sy_role_${role}`)]]));
+        r.addEventListener("pointerleave", hideTip);
+        svg.appendChild(r);
+      });
+    });
+    return svg;
+  }
+  const syCalLegend = () => add(h("div", { class: "legend-row" }), ["train", "pfit", "dev", "test", "none"].map((r) => add(h("span", { class: "lg" }), h("span", { class: `lg-key box sy-cal-${r}` }), tn("span", {}, T(`sy_role_${r}`)))));
+  const syCutsChart = (W) => cutsChart(syCase().cuts[syIns.inp].filter((c) => c.cut < 9), W);
+  function cutsChart(M, W) { // the seeds' mean ΔAcc (pp) against the real rejected % (CHG-0033: shared with ds006890), the evaluation's interval
+    const pad = { l: 44, r: 10, t: 22, b: 34 }, H = 220, Wd = Math.max(260, Math.min(W, 640));
+    const vals = M.flatMap((c) => c.ci), Y0 = Math.floor(Math.min(-1, ...vals)), Y1 = Math.ceil(Math.max(1, ...vals));
+    const X = scale(0, 100, pad.l, Wd - pad.r), Y = scale(Y0, Y1, H - pad.b, pad.t);
+    const svg = s("svg", { width: Wd, height: H, viewBox: `0 0 ${Wd} ${H}`, class: "svg-chart sy-cuts", role: "img", "aria-label": T("sy_cuts_chart") });
+    ticks(Y0, Y1, 5).forEach((v) => { svg.appendChild(s("line", { x1: pad.l, x2: Wd - pad.r, y1: Y(v), y2: Y(v), class: v === 0 ? "chance" : "grid" })); svg.appendChild(s("text", { x: pad.l - 5, y: Y(v) + 4, class: "tick", "text-anchor": "end" }, sgnL(v, 0))); });
+    [0, 25, 50, 75, 100].forEach((v) => svg.appendChild(s("text", { x: X(v), y: H - pad.b + 15, class: "tick", "text-anchor": "middle" }, `${v}`)));
+    svg.appendChild(s("text", { x: (pad.l + Wd - pad.r) / 2, y: H - 3, class: "axis-title", "text-anchor": "middle" }, T("lb_pareto_x")));
+    svg.appendChild(s("text", { x: 4, y: 12, class: "axis-title" }, `${T("lb_h_delta")} (pp)`));
+    M.forEach((c) => {
+      const g = s("g", { class: `sy-cut${c.ci[0] > 0 || c.ci[1] < 0 ? " excl" : ""}`, "data-cut": c.cut });
+      g.appendChild(s("line", { x1: X(c.rejected_pct), x2: X(c.rejected_pct), y1: Y(c.ci[0]), y2: Y(c.ci[1]), class: "ferr" }));
+      g.appendChild(s("circle", { cx: X(c.rejected_pct), cy: Y(c.delta), r: 4.5, class: "fdot" }));
+      g.addEventListener("pointermove", (ev) => showTip(ev, `${T("h_cut")} ${c.cut}`, [[T("lb_pareto_x"), `${numL(c.rejected_pct, 1)} %`], [T("lb_h_delta"), `${sgnL(c.delta)} pp`], [T("lb_h_ci"), ciL(c.ci)]]));
+      g.addEventListener("pointerleave", hideTip);
+      svg.appendChild(g);
+    });
+    return svg;
+  }
+  // ---- pieces
+  const syHead = () => {
+    const p = SY.cases, seg = add(h("div", { class: "chips sy-case", role: "radiogroup", "aria-label": T("sy_case_label") }),
+      ["signal", "null"].filter((c) => p[c]).map((c) => btn(esc(T(`sy_case_${c}`)), () => { state.sc = c; render(); }, "chip", { role: "radio", "data-case": c, "aria-checked": String(state.sc === c) })));
+    return add(h("div", { class: "sy-head" }),
+      add(h("div", { class: "sec-head" }), tn("h2", {}, T("sy_title")), helpBtn("sy")),
+      add(h("div", { class: "prelim sy-badge", role: "note" }), tn("strong", {}, T("ds_synth_badge")), tn("p", {}, T("sy_badge_body", SY.record, SY.report, SY.report_version, SY.audit.passed, SY.audit.of))),
+      tn("p", { class: "legend small sy-profile" }, dsSummary("synth")),
+      state.sb === "home" || state.sb === "cmp" ? null : add(h("div", { class: "sy-case-row" }), tn("span", { class: "small" }, T("sy_case_label")), seg, tn("span", { class: "small sy-case-note" }, T(`sy_case_${state.sc}_note`))));
+  };
+  function syFoot() { // ← previous · position · next → among the pages of the synthetic dataset (Alt + arrows too)
+    const k = SY_PAGES.indexOf(state.sb), bar = h("nav", { class: "tour foot", "aria-label": T("tour_label"), translate: "no" });
+    const name = (b) => (b === "home" ? T(dsK("page_home")) : b === "cmp" ? T(dsK("nav_cmp")) : trString(blockOf[b].title));
+    const prev = k > 0 ? btn("", () => syGo(SY_PAGES[k - 1]), "btn btn-small tour-prev", { "data-tour": "prev" }) : h("span");
+    if (k > 0) prev.textContent = T("tour_prev", name(SY_PAGES[k - 1]));
+    const next = k < SY_PAGES.length - 1 ? btn("", () => syGo(SY_PAGES[k + 1]), "btn tour-next", { "data-tour": "next" }) : btn("", () => syGo("home"), "btn tour-next", { "data-tour": "restart" });
+    next.textContent = k < SY_PAGES.length - 1 ? T("tour_next", name(SY_PAGES[k + 1])) : T(dsK("restart"));
+    return add(bar, prev, tn("span", { class: "tour-pos", "data-tour": "pos" }, T(dsK("pos"), k + 1, SY_PAGES.length)), next);
+  }
+  function syWhy() {
+    const d = SY.design;
+    return add(h("article", { class: "elem-card sy-why", "data-sy": "why" }), tn("h3", {}, T("sy_why_t")),
+      tn("p", {}, T("sy_why_1")),
+      tn("p", {}, T("sy_why_2", chRange(d.signal.channels.left_button), chRange(d.signal.channels.right_button),
+        msL(d.signal.window_ms[0]), msL(d.signal.window_ms[1]), numL(100 * d.weak_share, 0), numL(d.signal.peak.strong / d.signal.peak.weak, 0))),
+      add(h("ul", { class: "cp-list" }), ["load", "pre", "split", "mlp", "filter"].map((k) => tn("li", { "data-why": k }, T(`sy_why_${k}`)))),
+      tn("p", {}, T("sy_why_3", numL(100 * SY.preprocessing.decoy_agree, 1), expL(SY.preprocessing.decoy_after_max))),
+      tn("p", { class: "legend small" }, T("sy_why_limits")));
+  }
+  function syExpect() { // F5.22 §0: expected (written before the first run), observed, from the data
+    const S = SY.cases.signal, N = SY.cases.null, P = SY.preprocessing, c7 = S.cuts.representation[7], R = S.route_row;
+    const acc = (c) => ["47", "72", "122"].map((s) => intL(c.per_seed[s].correct)).join(" · ");
+    const weak = ["47", "72", "122"].map((s) => S.per_seed[s].weak[0]);
+    const rows = [
+      ["1a", T("sy_x_1a"), T("sy_o_1a", numL(Math.min(...P.class_diff.slice(0, 6).map((r) => Math.abs(r.z))), 2), numL(Math.max(...P.class_diff.slice(0, 6).map((r) => Math.abs(r.z))), 2), numL(Math.abs(P.class_diff[6].z), 2))],
+      ["1b", T("sy_x_1b"), T("sy_o_1b", numL(100 * P.decoy_agree, 1), expL(P.decoy_after_max), numL(P.level_sd_car, 1), expL(P.level_after_max), numL(P.replica_max_diff, 1))],
+      ["1c", T("sy_x_1c"), T("sy_o_1c", intL(SY.design.n_features), S.dims_out === SY.design.n_features ? "✓" : "✗")],
+      ["2a", T("sy_x_2a"), T("sy_o_2a", acc(S), intL(S.per_seed["47"].n), numL(S.accept_all_mean, 3), `${S.per_seed["47"].strong[0]}/${S.per_seed["47"].strong[1]}`, Math.min(...weak), Math.max(...weak), S.per_seed["47"].weak[1], `${SY.design.ideal.weak[0]}/${SY.design.ideal.weak[1]}`)],
+      ["2b", T("sy_x_2b"), T("sy_o_2b", T(`cmp_delta_in_${SY.shown.input}`), SY.shown.cut, sgnL(c7.delta), ciL(c7.ci), numL(c7.rejected_pct, 0))],
+      ["2c", T("sy_x_2c"), T("sy_o_2c", acc(N), intL(N.per_seed["47"].n), numL(N.accept_all_mean, 3), numL(N.perm_min_holm, 2), SY.coverage.intervals_excluding_0.length, SY.coverage.n_intervals)],
+      ["3b", T("sy_x_3b"), T("sy_o_3b", SY.shown.block, SY.shown.seed, SY.shown.cut, R.accepted, R.correct, sgnL(R.delta_pp))],
+    ];
+    return tTable([T("sy_h_check"), T("sy_h_expected"), T("sy_h_observed")], rows.map((r) => ({ attrs: { "data-x": r[0] }, cells: r })), "sy-expect");
+  }
+  function syHome(sec) {
+    add(sec, syWhy(), rvSection(T("sy_expect_t"), "sy_expect", [syExpect(), tn("p", { class: "legend small" }, T("sy_expect_legend", SY.audit.passed, SY.audit.of))]));
+    sec.appendChild(add(h("div", { class: "elem-go sy-go" }), SY_BLOCKS.map((b, i) => btn(esc(`${i + 1} · ${trString(blockOf[b].title)}`), () => syGo(b), "btn btn-small btn-accent", { "data-sy-go": b })),
+      btn(esc(T("sy_nav_cmp")), () => syGo("cmp"), "btn btn-small btn-accent", { "data-sy-go": "cmp" })));
+  }
+  function sySamples() { // the sample trials: what the generator put in, the four stages, what the block run did with them
+    const box = h("div", { class: "sy-samples" });
+    const seg = add(h("div", { class: "chips sy-trial", role: "radiogroup", "aria-label": T("sy_trial_label") }), SY.samples.map((t, i) =>
+      btn(esc(`${t.session} #${t.position}`), () => { syIns.trial = i; draw(); }, "chip", { role: "radio", "data-trial": i })));
+    const body = h("div");
+    function draw() {
+      $$("[data-trial]", seg).forEach((b) => b.setAttribute("aria-checked", String(+b.dataset.trial === syIns.trial)));
+      body.innerHTML = "";
+      const t = SY.samples[syIns.trial], c = t.cases[state.sc];
+      const kv = [[T("sy_t_class"), T(`sy_cl_${t.class}`)], [T("sy_t_quality"), T(`sy_q_${t.quality}`, numL(t.peak, 1))], [T("sy_t_label", T(`sy_case_${state.sc}`)), T(`sy_cl_${c.label}`)],
+        [T("sy_t_role"), c.role === "test" ? T("sy_t_test", SY.shown.block, SY.shown.seed) : T("sy_t_train")]];
+      if (c.role === "test") kv.push([T("sy_t_filter", SY.shown.cut), T(c.accepted ? "sy_t_acc" : "sy_t_rej", numL(c.difficulty, 3), c.bin)], [T("sy_t_mlp"), T(c.correct ? "sy_t_ok" : "sy_t_err", T(`sy_cl_${c.predicted}`))]);
+      add(body, kvTable(kv));
+      const grid = h("div", { class: "sy-tgrid", "data-trial": syIns.trial });
+      for (const st of ["trials", "reference", "baseline", "crop"]) {
+        const host = h("div", { class: "chart-host" });
+        grid.appendChild(add(h("figure", { class: "chart sy-cell", "data-stage": st, translate: "no" }), tn("figcaption", { class: "chart-title" }, T(`sy_stage_${st}`)), host));
+        const lim = Math.max(1, ...["trials", "reference", "baseline", "crop"].flatMap((x) => [...t.stages[x].CH03, ...t.stages[x].CH19].map(Math.abs)));
+        mount(host, (w) => syLines([{ key: "CH03", v: t.stages[st].CH03, cls: "sy-left" }, { key: "CH19", v: t.stages[st].CH19, cls: "sy-right" }], { t0: STAGE_T0(st), lim, bands: BANDS(), unit: "µV", max: 300, h: 130 }, w));
+      }
+      add(body, grid, syClassLegend({ left_button: `CH03 · ${T("sy_arr_left")}`, right_button: `CH19 · ${T("sy_arr_right")}` }));
+      mounted.forEach((m) => { if (body.contains(m.host)) redraw(m); });
+    }
+    draw();
+    return add(box, seg, body);
+  }
+  function syLoad(sec) {
+    const d = SY.design;
+    sec.appendChild(rvSection(T("sy_design_t"), "sy_design", [kvTable([
+      [T("sy_d_format"), T("sy_d_format_v")], [T("sy_d_sessions"), T("sy_d_sessions_v", d.sessions, d.per_session, intL(d.trials), d.per_session / 2)],
+      [T("sy_d_signal"), T("sy_d_signal_v", d.signal.channels.left_button.join(", "), d.signal.channels.right_button.join(", "), msL(d.signal.window_ms[0]), msL(d.signal.window_ms[1]), numL(d.signal.peak.strong, 0), numL(d.signal.peak.weak, 1), numL(100 * d.weak_share, 0))],
+      [T("sy_d_decoy"), T("sy_d_decoy_v", numL(d.decoy.peak, 0), msL(d.decoy.window_ms[0]), msL(d.decoy.window_ms[1]))],
+      [T("sy_d_null"), T("sy_d_null_v", numL(100 * d.null_agreement, 1), d.per_session / 2)]]), tn("p", { class: "legend small" }, T("sy_design_legend"))]));
+    sec.appendChild(rvSection(T("sy_samples_t", SY.samples.length), "sy_samples", [tn("p", {}, T("sy_samples_lead")), sySamples()]));
+  }
+  function syPre(sec) {
+    const P = SY.preprocessing;
+    sec.appendChild(rvSection(T("sy_decoy_t"), "sy_decoy", [
+      add(h("div", { class: "sy-pass" }), tn("span", { class: "tag ok" }, `✓ ${T("sy_decoy_pass")}`),
+        tn("span", {}, T("sy_decoy_lead", numL(100 * P.decoy_agree, 1), expL(P.decoy_after_max), numL(P.level_sd_car, 1), expL(P.level_after_max), numL(P.replica_max_diff, 1), intL(P.n_trials)))),
+      syStageGrid(), syClassLegend(state.sc === "null" ? { left_button: T("sy_cl_null_left"), right_button: T("sy_cl_null_right") } : null),
+      tn("p", { class: "legend small" }, T(`sy_grid_legend_${state.sc}`))]));
+    sec.appendChild(rvSection(T("sy_diff_t"), "sy_diff", [tTable([T("sy_h_ch"), T("sy_h_arr"), T("sy_stage_trials"), T("sy_stage_reference"), T("sy_stage_baseline"), T("sy_stage_crop"), T("sy_h_z")],
+      P.class_diff.map((r, i) => ({ attrs: { "data-ch": r.channel, class: i < 6 ? "sy-sig" : null }, cells: [r.channel, r.group === "Left_Sheet" ? T("sy_arr_left") : T("sy_arr_right"), sgnL(r.raw), sgnL(r.car), sgnL(r.baseline), sgnL(r.crop), sgnL(r.z, 3)] })), "sy-diff"),
+    tn("p", { class: "legend small" }, T("sy_diff_legend", numL(P.z_sd[0], 2), numL(P.z_sd[1], 2)))]));
+    const host = h("div", { class: "chart-host sy-cal-host" });
+    sec.appendChild(rvSection(T("sy_cal_t"), "sy_cal", [tn("p", {}, T("sy_cal_lead", dsProfile("synth").n_sessions, dsProfile("synth").n_blocks)), host, syCalLegend(),
+      tTable([T("sy_h_block"), T("sy_h_train"), T("sy_h_inner"), T("sy_h_pfit"), T("sy_h_dev"), T("sy_h_test")], SY.folds.map((f) => ({ attrs: { "data-block": f.block },
+        cells: [String(f.block), `${f.train[0]} – ${f.train[f.train.length - 1]} (${f.train.length})`, f.inner.map((x) => `${x.fit[x.fit.length - 1]} → ${x.scored.join(", ")}`).join(" · "),
+          `${f.predictor_fit[0]} – ${f.predictor_fit[f.predictor_fit.length - 1]}`, f.development.join(", "), `${f.test[0]} – ${f.test[f.test.length - 1]}`] })), "sy-folds")]));
+    mount(host, (w) => syCalendar(w));
+  }
+  function syTrain(sec) {
+    const S = syCase(), d = SY.design, fr = d.feature_ranges;
+    sec.appendChild(rvSection(T("sy_input_t"), "sy_input", [kvTable([
+      [T("sy_i_dims"), T("sy_i_dims_v", intL(d.n_features), dsProfile("synth").n_channels, intL(d.n_features / dsProfile("synth").n_channels))],
+      [T("sy_i_sep"), Object.entries(fr).map(([c, [a, b]]) => `${c} ${a}–${b}`).join(" · ")],
+      [T("sy_i_ideal"), T("sy_i_ideal_v", pct(SY.preprocessing.sign_accuracy.strong), pct(SY.preprocessing.sign_accuracy.weak))],
+      [T("sy_i_logged"), T("sy_i_logged_v", intL(S.dims_out), intL(S.predictor.summaries.n_features))]])]));
+    sec.appendChild(rvSection(T("sy_mlp_t"), "sy_mlp", [kvTable([
+      [T("sy_m_refit"), T("sy_m_refit_v", SY.refit.units, SY.refit.of, expL(SY.refit.max_dp))],
+      [T("sy_m_order"), T("sy_m_order_v")],
+      [T("sy_m_dev"), ["representation", "summaries"].map((inp) => `${T(`cmp_delta_in_${inp}`)} ${numL(S.predictor[inp].dev_range[0], 2)} – ${numL(S.predictor[inp].dev_range[1], 2)}`).join(" · ")]])]));
+  }
+  function syEval(sec) {
+    const S = syCase();
+    const rows = ["47", "72", "122"].map((sd) => { const x = S.per_seed[sd]; return { attrs: { "data-seed": sd }, cells: [sd, `${intL(x.correct)} / ${intL(x.n)}`, pct(x.correct / x.n),
+      state.sc === "signal" ? `${x.strong[0]} / ${x.strong[1]}` : "—", state.sc === "signal" ? `${x.weak[0]} / ${x.weak[1]}` : "—", state.sc === "signal" ? String(x.errors_on_weak) : "—"] }; });
+    sec.appendChild(rvSection(T("sy_nofilter_t"), "sy_nofilter", [tTable([T("h_seed"), T("sy_h_correct"), T("sy_h_acc"), T("sy_h_strong"), T("sy_h_weak"), T("sy_h_err_weak")], rows, "sy-nofilter"),
+      tn("p", { class: "legend small" }, T(`sy_nofilter_legend_${state.sc}`, numL(S.accept_all_mean, 3), `${SY.design.ideal.weak[0]}/${SY.design.ideal.weak[1]}`))]));
+    if (!filterOn("synth")) { sec.appendChild(tn("p", { class: "legend small sy-nofilter-campaign" }, T("ds_no_filter"))); return; }
+    const seg = add(h("div", { class: "chips sy-inp", role: "radiogroup", "aria-label": T("lb_inp_label") }), ["representation", "summaries"].map((inp) =>
+      btn(esc(T(`cmp_delta_in_${inp}`)), () => { syIns.inp = inp; render(); }, "chip", { role: "radio", "data-input": inp, "aria-checked": String(syIns.inp === inp) })));
+    const M = S.cuts[syIns.inp].filter((c) => c.cut < 9);
+    const crow = M.map((c) => ({ attrs: { "data-cut": c.cut, class: c.ci[0] > 0 || c.ci[1] < 0 ? "excl" : null }, cells: [String(c.cut), numL(c.accepted, 1), numL(c.rejected_pct, 1), c.accuracy == null ? "—" : numL(c.accuracy, 3),
+      tn("span", { class: `dcell${c.ci[0] > 0 || c.ci[1] < 0 ? " excl" : ""}` }, sgnL(c.delta)), ciL(c.ci), c.weak_rejected ? c.weak_rejected.join(" · ") : "—", c.errors_rejected.join(" · ")] }));
+    const s72 = S.cuts[syIns.inp][SY.shown.cut].seed72;
+    sec.appendChild(rvSection(T("sy_filter_t"), "sy_filter", [seg, tn("p", {}, T(`sy_filter_lead_${state.sc}`)),
+      chartFigure(T("sy_cuts_chart"), "sy_filter", (w) => syCutsChart(w)),
+      tTable([T("h_cut"), T("sy_h_accepted"), T("sy_h_rej"), T("sy_h_acc"), T("lb_h_delta"), T("lb_h_ci"), T("sy_h_weak_rej"), T("sy_h_err_rej")], crow, "sy-cuts-table"),
+      tn("p", { class: "legend small" }, T("sy_cuts_legend", dsProfile("synth").seeds.join(" · "))),
+      add(h("div", { class: "prelim sy-row", role: "note" }), tn("strong", {}, T("sy_row_t", SY.shown.seed, SY.shown.cut, T(`cmp_delta_in_${syIns.inp}`))),
+        tn("p", {}, T(state.sc === "signal" ? "sy_row_signal" : "sy_row_null", s72.accepted, s72.correct, sgnL(s72.delta_pp), s72.weak_rejected, s72.errors_rejected,
+          S.per_seed[String(SY.shown.seed)].weak[1], S.per_seed[String(SY.shown.seed)].n - S.per_seed[String(SY.shown.seed)].correct)),
+        syIns.inp === SY.shown.input ? tn("p", {}, T("sy_row_route", SY.shown.block, S.route_row.accepted, S.route_row.correct, sgnL(S.route_row.delta_pp))) : null)]));
+  }
+  function syRes(sec) {
+    const N = SY.cases.null, S = SY.cases.signal, Cv = SY.coverage;
+    sec.appendChild(rvSection(T("sy_null_t"), "sy_null", [
+      tn("p", {}, T("sy_null_lead", ["47", "72", "122"].map((s) => intL(N.per_seed[s].correct)).join(" · "), intL(N.per_seed["47"].n), numL(N.accept_all_mean, 3))),
+      tTable([T("h_cut"), `${T("cmp_delta_in_representation")} · ${T("lb_h_delta")}`, T("lb_h_ci"), `${T("cmp_delta_in_summaries")} · ${T("lb_h_delta")}`, T("lb_h_ci")],
+        N.cuts.representation.filter((c) => c.cut < 9).map((c, k) => { const s2 = N.cuts.summaries[k], ex = (x) => x.ci[0] > 0 || x.ci[1] < 0;
+          return { attrs: { "data-cut": c.cut }, cells: [String(c.cut), tn("span", { class: `dcell${ex(c) ? " excl" : ""}` }, `${sgnL(c.delta)}${ex(c) ? " ‡" : ""}`), ciL(c.ci), tn("span", { class: `dcell${ex(s2) ? " excl" : ""}` }, `${sgnL(s2.delta)}${ex(s2) ? " ‡" : ""}`), ciL(s2.ci)] }; }), "sy-null-table"),
+      tn("p", { class: "legend small" }, T("sy_null_legend", Cv.intervals_excluding_0.length, Cv.n_intervals))]));
+    const permRows = (C) => ["representation", "summaries"].flatMap((inp) => C.perm[inp].map((p) => ({ attrs: { "data-input": inp, "data-cut": p.cut }, cells: [T(`cmp_delta_in_${inp}`), String(p.cut), sgnL(p.observed), ciL(p.band), numL(p.p, 3), numL(p.p_holm, 3)] })));
+    sec.appendChild(rvSection(T("sy_perm_t"), "sy_perm", [tn("p", {}, T("sy_perm_lead", numL(N.perm_min_p, 3), numL(N.perm_min_holm, 2), intL(SY.permutation.draws), SY.permutation.block, Cv.n_intervals)),
+      tTable([T("lb_h_input"), T("h_cut"), T("sy_h_obs"), T("sy_h_band"), T("sy_h_p"), T("sy_h_holm")], permRows(N), "sy-perm sy-perm-null"),
+      drawer("sy-perm-drawer", T("sy_perm_signal_t"), T("sy_perm_signal_hint", SY.shown.cut, numL(S.perm.representation[SY.shown.cut].p_holm, 3)), "sy_perm", [tTable([T("lb_h_input"), T("h_cut"), T("sy_h_obs"), T("sy_h_band"), T("sy_h_p"), T("sy_h_holm")], permRows(S), "sy-perm sy-perm-signal")])]));
+    sec.appendChild(rvSection(T("sy_cov_t"), "sy_cov", [add(h("div", { class: "prelim sy-cov", role: "note" }), tn("strong", {}, T("sy_cov_note_t")),
+      tn("p", {}, T("sy_cov_note", numL(Cv.normal["8"], 2), numL(Cv.normal["4"], 2), numL(Cv.measured.range[0], 2), numL(Cv.measured.range[1], 2), numL(Cv.measured.mean, 2), numL(100 * Cv.measured.all18, 1), intL(Cv.measured.label_sets), Cv.n_intervals)))]));
+    const W = SY.worked, pats = ["AA", "AB", "BB"];
+    sec.appendChild(rvSection(T("sy_worked_t"), "sy_worked", [tn("p", {}, T("sy_worked_lead")),
+      tTable([T("h_cut"), T("sy_h_seed_d", 0), T("sy_h_seed_d", 1), T("sy_h_mean"), ...pats.map((p) => T("sy_h_pattern", p, intL(W.patterns_drawn[p]))), T("lb_h_ci")],
+        [0, 1, 2].map((c) => ({ attrs: { "data-cut": c }, cells: [String(c), sgnL(W.point[`cut${c} seed0`][2]), sgnL(W.point[`cut${c} seed1`][2]), sgnL(W.means[c]),
+          ...pats.map((p) => (W.patterns[p][c] == null ? T("sy_none_acc") : sgnL(W.patterns[p][c]))), ciL(W.ci[c])] })), "sy-worked"),
+      tn("p", { class: "legend small" }, T("sy_worked_legend"))]));
+  }
+  function dsCompareTable() { // Synth-E2E (signal, null) next to ds006890 (RUN-0019, P01): the same code path, different data
+    const S = SY.cases.signal, N = SY.cases.null, c7 = (C) => C.cuts.representation[SY.shown.cut];
+    const real = REP && REP.items.P01 ? REP.items.P01 : null, rc = real ? real.variants.representation.cuts.find((c) => c.cut === SY.shown.cut) : null;
+    const errPct = (C) => { const c = c7(C); const e = ["47", "72", "122"].map((s) => C.per_seed[s].n - C.per_seed[s].correct); return 100 * c.errors_rejected.reduce((a, x, i) => a + x / e[i], 0) / 3; };
+    const pd = dsProfile("ds006890"), ps = dsProfile("synth");
+    const rows = [
+      ["data", T("sy_c_data"), T("sy_c_data_v", ps.n_sessions, ps.n_blocks, numL(ps.sampling_rate_hz, 0)), T("sy_c_data_v", ps.n_sessions, ps.n_blocks, numL(ps.sampling_rate_hz, 0)), T("sy_c_data_v", pd.n_sessions, pd.n_blocks, numL(pd.sampling_rate_hz, 0))],
+      ["truth", T("sy_c_truth"), T("sy_c_truth_signal"), T("sy_c_truth_null"), T("sy_c_truth_real")],
+      ["n", T("sy_c_n"), intL(S.per_seed["47"].n), intL(N.per_seed["47"].n), real ? intL(REP.campaign ? REP.campaign.trials : real.n_test) : "—"],
+      ["acc", T("sy_c_acc"), numL(S.accept_all_mean, 3), numL(N.accept_all_mean, 3), real ? numL(real.metrics.accept_all.mean, 3) : "—"],
+      ["delta", T("sy_c_delta", SY.shown.cut), `${sgnL(c7(S).delta)} ${ciL(c7(S).ci)}`, `${sgnL(c7(N).delta)} ${ciL(c7(N).ci)}`, rc ? `${sgnL(rc.delta)} ${ciL(rc.ci)}` : "—"],
+      ["rej", T("sy_c_rej", SY.shown.cut), `${numL(c7(S).rejected_pct, 1)} %`, `${numL(c7(N).rejected_pct, 1)} %`, rc ? `${numL(rc.rejected_pct, 1)} %` : "—"],
+      ["err", T("sy_c_err", SY.shown.cut), `${numL(errPct(S), 1)} %`, `${numL(errPct(N), 1)} %`, rc ? `${numL(rc.errors_rejected, 1)} %` : "—"],
+      ["perm", T("sy_c_perm"), T("sy_c_perm_v", SY.shown.cut, numL(S.perm.representation[SY.shown.cut].p_holm, 3)), T("sy_c_perm_null", numL(N.perm_min_holm, 2)), T("sy_c_perm_none")],
+    ];
+    return tTable([T("sy_c_row"), T("sy_case_signal"), T("sy_case_null"), T("ds_ds006890_short")], rows.map((r) => ({ attrs: { "data-c": r[0] }, cells: r.slice(1) })), "ds-compare");
+  }
+  function dsCompareReading() {
+    const S = SY.cases.signal, N = SY.cases.null, c7 = S.cuts.representation[SY.shown.cut].seed72;
+    return add(h("ol", { class: "cp-list ds-reading" }),
+      tn("li", { "data-read": "1" }, T("sy_read_1", numL(S.accept_all_mean, 3), sgnL(S.cuts.representation[SY.shown.cut].delta), ciL(S.cuts.representation[SY.shown.cut].ci), c7.weak_rejected,
+        S.per_seed[String(SY.shown.seed)].weak[1], SY.shown.seed, SY.shown.cut, numL(100 * SY.design.weak_share, 0))),
+      tn("li", { "data-read": "2" }, T("sy_read_2", numL(N.accept_all_mean, 3), numL(N.perm_min_holm, 2))),
+      tn("li", { "data-read": "3" }, T("sy_read_3")));
+  }
+  function syCmp(sec) {
+    sec.appendChild(rvSection(T("sy_cmp_t"), "sy_cmp", [tn("p", {}, T("sy_cmp_lead")), dsCompareTable(), tn("p", { class: "legend small" }, T("sy_cmp_legend", REP && REP.campaign ? intL(REP.campaign.trials) : "—", dsProfile("ds006890").n_blocks, dsProfile("synth").n_blocks)), dsCompareReading(),
+      add(h("div", { class: "prelim sy-claim", role: "note" }), tn("strong", {}, T("sy_claim_t")), tn("p", {}, T("sy_claim")))]));
+  }
+  function dsCard(where) { // the highlighted card of Synth-E2E on ds006890's home page and comparison
+    if (!DS || !SY) return null;
+    return add(h("article", { class: "elem-card ds-card", "data-ds-card": where, translate: "no" }), add(h("h3"), tn("span", { class: "ds-tag" }, T("ds_synth")), helpBtn("sy")),
+      tn("p", { class: "ds-badge-inline" }, T("ds_synth_badge")),
+      tn("p", {}, T(where === "home" ? "ds_card_home" : "ds_card_cmp", numL(SY.cases.signal.accept_all_mean, 3), sgnL(SY.cases.signal.cuts.representation[SY.shown.cut].delta, 1), numL(SY.cases.null.perm_min_holm, 2), SY.shown.cut)),
+      add(h("div", { class: "elem-go" }), btn(esc(T(where === "home" ? "ds_card_go" : "ds_card_go_cmp")), () => { setDs("synth"); if (where === "cmp") syGo("cmp"); }, "btn btn-small btn-accent", { "data-ds-go": where })));
+  }
+  function renderDsView() {
+    const sec = $("#ds-view");
+    sec.hidden = !altDs();
+    sec.innerHTML = "";
+    if (sec.hidden) return;
+    sec.dataset.page = state.sb;
+    sec.dataset.ds = state.ds;
+    if (bciDs()) { delete sec.dataset.case; renderBcView(sec); return; } // CHG-0033
+    sec.dataset.case = state.sc;
+    sec.appendChild(syHead());
+    if (state.sb !== "home" && state.sb !== "cmp") sec.appendChild(add(h("div", { class: "sec-head sy-block-head" }), tn("h2", {}, `${SY_BLOCKS.indexOf(state.sb) + 1} · ${trString(blockOf[state.sb].title)}`), helpBtn(`sy_b_${state.sb}`)));
+    ({ home: syHome, carga: syLoad, pre: syPre, train: syTrain, eval: syEval, res: syRes, cmp: syCmp })[state.sb](sec);
+    add(sec, syFoot());
+  }
+  // ------------------------------------------------------------------ CHG-0033: Benchmark BCI III (BCI Competition III, Data set I; RUN-0024, F5.23, DEC-0091)
+  // Aggregated results only (DEC-0092): no signal, no list of official labels and no prediction of the 100 test trials
+  // beyond the two followed trials. Every figure comes from D.bci3, which bci3.py recomputes from the pinned artefacts and
+  // checks against the run's log, the audit and F5.23's text.
+  const BC = D.bci3 || null;
+  const bciDs = () => !!DS && !!BC && state.ds === "bci3";
+  const altDs = () => synthDs() || bciDs(); // a dataset with its own pages (not ds006890's pipeline)
+  const dsK = (k) => `${bciDs() ? "bc" : "sy"}_${k}`;
+  const BC_VAR = ["car", "nocar", "graz"];
+  const BC_SER = { car: "bc-s1", nocar: "bc-s2", graz: "bc-s3" };
+  const ci100 = (ci) => `${numL(100 * ci[0], 0)}–${numL(100 * ci[1], 0)} %`;
+  const gridL = (g) => `1/${Math.round(1 / g)} µV`;
+  const BANDS_L = () => BC.design.bands.map(([a, b]) => `${a}–${b}`);
+  const dsSt = (k) => tn("span", { class: `tag ${k === "run" ? "ok" : k}`, "data-st": k }, T(`ds_st_${k}`));
+  const bcCite = () => add(h("div", { class: "prelim bc-cite", role: "note", "data-bc": "cite" }), tn("strong", {}, T("bc_cite_t")),
+    tn("p", { class: "bc-ref", translate: "no" }, T("bc_cite_ref")), tn("p", { class: "small" }, T("bc_cite_terms", BC.decision)));
+  const bcHead = () => add(h("div", { class: "sy-head bc-head" }),
+    add(h("div", { class: "sec-head" }), tn("h2", {}, T("bc_title")), helpBtn("bc")),
+    add(h("div", { class: "prelim bc-badge", role: "note" }), tn("strong", {}, T("ds_bci3_badge")), tn("p", {}, T("bc_badge_body", BC.record, BC.report, BC.decision, BC.audit.passed, BC.audit.of))),
+    tn("p", { class: "legend small sy-profile" }, dsSummary("bci3")));
+  const bcLegend = (vs) => add(h("div", { class: "legend-row" }), vs.map((v) => add(h("span", { class: "lg" }), h("span", { class: `lg-key box ${BC_SER[v]}` }), tn("span", {}, T(`bc_v_${v}_short`)))));
+  const bcClsLegend = () => add(h("div", { class: "legend-row" }), [["bc-m", "y_minus1"], ["bc-p", "y_plus1"]].map(([c, l]) => add(h("span", { class: "lg" }), h("span", { class: `lg-key box ${c}` }), tn("span", { translate: "no" }, l))));
+  function bcShiftChart(W) { // the day-2 offset of P06 per band, in day-1 SDs (features scaled with day 1's statistics)
+    const Wd = Math.max(280, Math.min(W, 620)), H = 230, pad = { l: 40, r: 10, t: 26, b: 42 };
+    const vals = ["car", "nocar"].flatMap((v) => BC.shift[v].bands), Y1 = Math.ceil(Math.max(...vals) + 0.5);
+    const X = scale(0, BC.design.bands.length, pad.l, Wd - pad.r), Y = scale(0, Y1, H - pad.b, pad.t), bw = Math.min(26, (X(1) - X(0)) * 0.36);
+    const svg = s("svg", { width: Wd, height: H, viewBox: `0 0 ${Wd} ${H}`, class: "svg-chart bc-shift", role: "img", "aria-label": T("bc_shift_chart") });
+    ticks(0, Y1, 5).forEach((v) => { svg.appendChild(s("line", { x1: pad.l, x2: Wd - pad.r, y1: Y(v), y2: Y(v), class: v === 0 ? "chance" : "grid" })); svg.appendChild(s("text", { x: pad.l - 5, y: Y(v) + 4, class: "tick", "text-anchor": "end" }, numL(v, 0))); });
+    BANDS_L().forEach((lab, b) => {
+      svg.appendChild(s("text", { x: X(b + 0.5), y: H - pad.b + 14, class: "tick", "text-anchor": "middle" }, lab));
+      ["car", "nocar"].forEach((v, k) => {
+        const val = BC.shift[v].bands[b], x = X(b + 0.5) + (k ? 1 : -bw - 1);
+        const r = s("rect", { x, y: Y(val), width: bw, height: Math.max(0, Y(0) - Y(val)), rx: 2, class: `bc-bar ${BC_SER[v]}`, "data-v": v, "data-band": b });
+        r.addEventListener("pointermove", (ev) => showTip(ev, `${lab} Hz · ${T(`bc_v_${v}_short`)}`, [[T("bc_shift_y"), sgnL(val, 2)]]));
+        r.addEventListener("pointerleave", hideTip);
+        svg.appendChild(r);
+      });
+    });
+    svg.appendChild(s("text", { x: (pad.l + Wd - pad.r) / 2, y: H - 6, class: "axis-title", "text-anchor": "middle" }, T("bc_shift_x")));
+    svg.appendChild(s("text", { x: 4, y: 12, class: "axis-title" }, T("bc_shift_y")));
+    return svg;
+  }
+  function bcSplitChart(W) { // the predicted classes of each variant against the official 50 / 50 of day 2
+    const rows = [["truth", BC.design.test_counts], ...BC_VAR.map((v) => [v, BC.variants[v].predicted])];
+    const Wd = Math.max(280, Math.min(W, 620)), rowH = 30, pad = { l: Math.min(150, Wd * 0.34), r: 64, t: 8, b: 36 }, H = pad.t + pad.b + rowH * rows.length;
+    const X = scale(0, 100, pad.l, Wd - pad.r);
+    const svg = s("svg", { width: Wd, height: H, viewBox: `0 0 ${Wd} ${H}`, class: "svg-chart bc-split", role: "img", "aria-label": T("bc_split_chart") });
+    [0, 50, 100].forEach((v) => { svg.appendChild(s("line", { x1: X(v), x2: X(v), y1: pad.t, y2: H - pad.b, class: v === 50 ? "chance" : "grid" })); svg.appendChild(s("text", { x: X(v), y: H - pad.b + 14, class: "tick", "text-anchor": "middle" }, String(v))); });
+    rows.forEach(([v, c], i) => {
+      const y = pad.t + rowH * i + 6, hh = rowH - 12, n = c[0] + c[1], name = v === "truth" ? T("bc_split_truth") : T(`bc_v_${v}_short`);
+      svg.appendChild(s("text", { x: pad.l - 8, y: y + hh / 2 + 4, class: "tick", "text-anchor": "end" }, name));
+      let x0 = 0;
+      ["y_minus1", "y_plus1"].forEach((cl, k) => {
+        const w = (100 * c[k]) / n, gap = k ? 2 : 0;
+        const r = s("rect", { x: X(x0) + gap, y, width: Math.max(0, X(x0 + w) - X(x0) - gap), height: hh, rx: 2, class: `bc-seg ${k ? "bc-p" : "bc-m"}`, "data-row": v, "data-cls": cl });
+        r.addEventListener("pointermove", (ev) => showTip(ev, name, [[cl, `${c[k]} / ${n}`]]));
+        r.addEventListener("pointerleave", hideTip);
+        svg.appendChild(r);
+        x0 += w;
+      });
+      svg.appendChild(s("text", { x: Wd - pad.r + 6, y: y + hh / 2 + 4, class: "tick", "data-row": v }, `${c[0]} / ${c[1]}`));
+    });
+    svg.appendChild(s("text", { x: (pad.l + Wd - pad.r) / 2, y: H - 4, class: "axis-title", "text-anchor": "middle" }, T("bc_split_x")));
+    return svg;
+  }
+  function bcPubChart(W) { // the 27 published accuracies (ties stacked), our three variants and the primary's exact interval
+    const E = BC.published, V = BC.variants, r = 5, step = 2 * r + 2;
+    const n = {}; E.forEach((e) => { n[e.acc] = (n[e.acc] || 0) + 1; });
+    const Wd = Math.max(280, Math.min(W, 720)), pad = { l: 14, r: 14, t: 16, b: 36 }, H = pad.t + pad.b + Math.max(...Object.values(n)) * step + 18;
+    const X = scale(20, 100, pad.l, Wd - pad.r), base = H - pad.b;
+    const svg = s("svg", { width: Wd, height: H, viewBox: `0 0 ${Wd} ${H}`, class: "svg-chart bc-pub", role: "img", "aria-label": T("bc_pub_chart") });
+    svg.appendChild(s("rect", { x: X(100 * V.car.ci[0]), y: pad.t, width: X(100 * V.car.ci[1]) - X(100 * V.car.ci[0]), height: base - pad.t, class: "bc-ci", "data-ci": "car" }));
+    [20, 30, 40, 50, 60, 70, 80, 90, 100].forEach((v) => { svg.appendChild(s("line", { x1: X(v), x2: X(v), y1: pad.t, y2: base, class: v === 50 ? "chance" : "grid" })); svg.appendChild(s("text", { x: X(v), y: base + 14, class: "tick", "text-anchor": "middle" }, String(v))); });
+    BC_VAR.forEach((v) => {
+      const g = s("g", { class: `bc-mark ${BC_SER[v]}`, "data-v": v }), x = X(V[v].correct);
+      g.appendChild(s("line", { x1: x, x2: x, y1: pad.t, y2: base, class: "bc-mark-line" }));
+      g.appendChild(s("path", { d: `M${x - 5},${pad.t - 8} L${x + 5},${pad.t - 8} L${x},${pad.t} Z`, class: "bc-mark-tri" }));
+      g.addEventListener("pointermove", (ev) => showTip(ev, T(`bc_v_${v}`), [[T("bc_h_hits"), `${V[v].correct} / ${V[v].n}`], [T("bc_h_ci"), ci100(V[v].ci)]]));
+      g.addEventListener("pointerleave", hideTip);
+      svg.appendChild(g);
+    });
+    const seen = {};
+    E.forEach((e) => {
+      const k = (seen[e.acc] = (seen[e.acc] || 0) + 1);
+      const c = s("circle", { cx: X(e.acc), cy: base - r - 1 - (k - 1) * step, r, class: `bc-dot${e.rank === 1 ? " win" : ""}`, "data-rank": e.rank });
+      c.addEventListener("pointermove", (ev) => showTip(ev, `${e.rank}. ${e.who}`, [[T("bc_h_acc"), `${e.acc} %`]]));
+      c.addEventListener("pointerleave", hideTip);
+      svg.appendChild(c);
+    });
+    svg.appendChild(s("text", { x: (pad.l + Wd - pad.r) / 2, y: H - 4, class: "axis-title", "text-anchor": "middle" }, T("bc_pub_x")));
+    return svg;
+  }
+  const bcPubLegend = () => add(h("div", { class: "legend-row" }),
+    add(h("span", { class: "lg" }), h("span", { class: "lg-key dot bc-dot-key" }), tn("span", {}, T("bc_pub_dots", BC.published_summary.n))),
+    add(h("span", { class: "lg" }), h("span", { class: "lg-key box bc-ci-key" }), tn("span", {}, T("bc_pub_ci"))),
+    BC_VAR.map((v) => add(h("span", { class: "lg" }), h("span", { class: `lg-key box ${BC_SER[v]}` }), tn("span", {}, T(`bc_v_${v}_short`)))));
+  // ---- pages
+  function bcTiles() {
+    const V = BC.variants, P = BC.published_summary;
+    const tile = (lab, val, sub, v) => add(h("div", { class: "stat", translate: "no", "data-v": v }), tn("b", {}, val), tn("span", {}, lab), sub ? tn("span", { class: "small" }, sub) : null);
+    return add(h("div", { class: "stats bc-stats" }),
+      BC_VAR.map((v) => tile(T(`bc_v_${v}`), `${V[v].correct} / ${V[v].n}`, T("bc_tile_sub", numL(V[v].accuracy, 2), ci100(V[v].ci)), v)),
+      tile(T("bc_tile_pub"), `${P.winner} %`, T("bc_tile_pub_sub", P.n, P.median), "pub"));
+  }
+  function bcFicha() {
+    const d = BC.design, p = dsProfile("bci3");
+    return add(h("article", { class: "elem-card bc-card", "data-bc": "card" }), add(h("div", { class: "sec-head" }), tn("h3", {}, T("bc_card_t")), helpBtn("bc_card")),
+      kvTable([
+        [T("bc_f_origin"), T("bc_f_origin_v")],
+        [T("bc_f_rec"), T("bc_f_rec_v", p.n_channels, numL(p.sampling_rate_hz, 0))],
+        [T("bc_f_task"), T("bc_f_task_v")],
+        [T("bc_f_sessions"), T("bc_f_sessions_v", d.train, d.test, d.train_labels[0], d.train_labels[1])],
+        [T("bc_f_window"), T("bc_f_window_v", d.window_ms[1] / 1000)],
+        [T("bc_f_coding"), T("bc_f_coding_v", d.test_counts[0], d.test_counts[1])],
+        [T("bc_f_split"), T("bc_f_split_v", d.train, d.test)]]));
+  }
+  function bcHome(sec) {
+    add(sec, bcFicha(), bcCite(), rvSection(T("bc_summary_t"), "bc_summary", [bcTiles(), tn("p", { class: "legend small" }, T("bc_summary_legend", BC.winner_check))]),
+      add(h("div", { class: "prelim bc-scope", role: "note" }), tn("strong", {}, T("bc_scope_t")), tn("p", {}, T("bc_scope"))));
+    sec.appendChild(add(h("div", { class: "elem-go sy-go" }), SY_BLOCKS.map((b, i) => btn(esc(`${i + 1} · ${trString(blockOf[b].title)}`), () => syGo(b), "btn btn-small btn-accent", { "data-sy-go": b })),
+      btn(esc(T("bc_nav_cmp")), () => syGo("cmp"), "btn btn-small btn-accent", { "data-sy-go": "cmp" })));
+  }
+  const bcIns = { trial: 0 };
+  function bcTrials() { // the two followed trials, from the source file to the count (no signal is published)
+    const box = h("div", { class: "bc-trials" }), body = h("div");
+    const seg = add(h("div", { class: "chips bc-trial", role: "radiogroup", "aria-label": T("bc_trial_label") }), BC.followed.map((t, i) =>
+      btn(esc(`#${t.index}`), () => { bcIns.trial = i; draw(); }, "chip", { role: "radio", "data-trial": i })));
+    function draw() {
+      $$("[data-trial]", seg).forEach((b) => b.setAttribute("aria-checked", String(+b.dataset.trial === bcIns.trial)));
+      body.innerHTML = "";
+      const t = BC.followed[bcIns.trial];
+      add(body, add(h("ol", { class: "bc-route", "data-trial": t.index }),
+        [["src", T("bc_t_src"), T("bc_t_src_v", t.file, t.index)],
+          ["bids", T("bc_t_bids"), T("bc_t_bids_v", numL(t.onset_s, 3), intL(t.onset_sample), t.label_in_bids)],
+          ["pipe", T("bc_t_pipe"), T("bc_t_pipe_v")],
+          ["pred", T("bc_t_pred"), T("bc_t_pred_v", t.predicted, numL(t.p, t.p > 0.9999999 ? 8 : 7))],
+          ["label", T("bc_t_label"), T("bc_t_label_v", t.label)],
+          ["count", T("bc_t_count"), tn("span", { class: `tag ${t.correct ? "ok" : "exp"}` }, T(t.correct ? "bc_t_ok" : "bc_t_err"))]]
+          .map(([k, a, b]) => add(h("li", { "data-st": k }), tn("b", {}, a), b instanceof Node ? b : tn("span", {}, b)))));
+    }
+    draw();
+    return add(box, seg, body);
+  }
+  function bcLoad(sec) {
+    const d = BC.design;
+    sec.appendChild(rvSection(T("bc_conv_t"), "bc_conv", [kvTable([
+      [T("bc_c_files"), T("bc_c_files_v", d.train, d.test, d.channels, d.window_ms[1], d.train_labels[0], d.train_labels[1])],
+      [T("bc_c_lossless"), T("bc_c_lossless_v", gridL(d.grid_uV[0]), gridL(d.grid_uV[1]))],
+      [T("bc_c_events"), T("bc_c_events_v", intL(d.seconds[0]), intL(d.seconds[1]))],
+      [T("bc_c_order"), T("bc_c_order_v")],
+      [T("bc_c_blind"), T("bc_c_blind_v", d.test_unlabelled)]]), tn("p", { class: "legend small" }, T("bc_conv_legend"))]));
+    const rows = [1, 2, 3, 4, 5, 6].map((k) => ({ attrs: { "data-step": k }, cells: [T(`bc_s${k}_p`), T(`bc_s${k}_h`), T(`bc_s${k}_w`)] }));
+    sec.appendChild(rvSection(T("bc_steps_t"), "bc_steps", [tn("p", {}, T("bc_steps_lead")), tTable([T("bc_h_p01"), T("bc_h_here"), T("bc_h_why")], rows, "bc-steps")]));
+    sec.appendChild(rvSection(T("bc_trials_t"), "bc_trials", [tn("p", {}, T("bc_trials_lead")), bcTrials(), tn("p", { class: "legend small" }, T("bc_trials_legend"))]));
+  }
+  function bcPre(sec) {
+    const p = dsProfile("bci3"), S = BC.shift, R = BC.sd_ratio, V = BC.variants;
+    sec.appendChild(rvSection(T("bc_pre_t"), "bc_pre", [kvTable([
+      [T("bc_p_car"), T(p.preprocessing.car ? "bc_p_car_v" : "ds_x_nocar", p.n_channels)],
+      [T("bc_p_base"), p.preprocessing.baseline_ms ? T("ds_x_base", msL(p.preprocessing.baseline_ms[0]), msL(p.preprocessing.baseline_ms[1])) : T("bc_p_base_v")],
+      [T("bc_p_crop"), T("bc_p_crop_v", p.window_ms[0], p.window_ms[1])],
+      [T("bc_p_z"), T("bc_p_z_v", BC.design.train)]])]));
+    sec.appendChild(rvSection(T("bc_shift_t"), "bc_shift", [
+      tn("p", {}, T("bc_shift_lead", numL(R.nocar.median, 1), numL(R.nocar.q25, 1), numL(R.nocar.q75, 1), numL(R.car.median, 1), numL(S.car.mean, 1), numL(S.nocar.mean, 1))),
+      chartFigure(T("bc_shift_chart"), "bc_shift", (w) => bcShiftChart(w), [bcLegend(["car", "nocar"])]),
+      chartFigure(T("bc_split_chart"), "bc_split", (w) => bcSplitChart(w), [bcClsLegend()]),
+      tn("p", {}, T("bc_shift_read", V.car.predicted[0], V.car.predicted[1], V.nocar.predicted[1], V.nocar.correct, V.graz.predicted[1])),
+      add(h("div", { class: "prelim", role: "note" }), tn("strong", {}, T("bc_shift_note_t")), tn("p", {}, T("bc_shift_note")))]));
+  }
+  function bcRepGrid() { // which representations ran here (P06) and which are pending (the representations of ds006890's battery)
+    const ids = REP ? REP.order : dsProfile("bci3").available_representations;
+    return add(h("div", { class: "bc-reps", translate: "no" }), ids.map((id) => {
+      const ran = dsProfile("bci3").available_representations.includes(id);
+      return add(h("span", { class: "bc-rep", "data-rep": id, "data-state": ran ? "run" : "pending" }), tn("span", { class: "rep-chip", style: `--c:${REP ? repColor(id) : "var(--accent)"}` }, id), dsSt(ran ? "run" : "pending"));
+    }));
+  }
+  function bcTrain(sec) {
+    const d = BC.design, V = BC.variants;
+    sec.appendChild(rvSection(T("bc_rep_t"), "bc_rep", [kvTable([
+      [T("bc_r_what"), T("bc_r_what_v", BANDS_L().join(" · "))],
+      [T("bc_r_dims"), T("bc_r_dims_v", d.channels, d.bands.length, intL(d.dims))],
+      [T("bc_r_fit"), T("bc_r_fit_v", d.train)]]),
+    tn("p", {}, T("bc_reps_lead")), bcRepGrid()]));
+    sec.appendChild(rvSection(T("bc_lda_t"), "bc_lda", [kvTable([
+      [T("bc_l_model"), tn("code", {}, `${d.model} · ${d.estimator}`)],
+      [T("bc_l_fit"), T("bc_l_fit_v", d.train)],
+      [T("bc_l_cv"), ["car", "nocar"].map((v) => `${T(`bc_v_${v}_short`)}: ${V[v].cv.correct} / ${V[v].cv.n} (${numL(V[v].cv.correct / V[v].cv.n, 3)})`).join(" · ")]]),
+    tn("p", { class: "legend small" }, T("bc_lda_legend", V.car.cv.folds))]));
+  }
+  function bcConf(v) { // the 2 × 2 confusion matrix: rows the official class, columns the predicted one
+    const C = BC.variants[v].confusion;
+    return add(h("figure", { class: "bc-conf", "data-v": v, translate: "no" }), tn("figcaption", { class: "chart-title" }, T(`bc_v_${v}_short`)),
+      add(h("table", { class: "bc-conf-t" }), add(h("thead"), add(h("tr"), tn("th", {}, T("bc_conf_corner")), tn("th", {}, "y_minus1"), tn("th", {}, "y_plus1"))),
+        add(h("tbody"), [0, 1].map((i) => add(h("tr"), tn("th", {}, i ? "y_plus1" : "y_minus1"), [0, 1].map((j) => tn("td", { class: i === j ? "ok" : "err" }, String(C[i][j]))))))));
+  }
+  function bcEval(sec) {
+    const V = BC.variants;
+    const rows = BC_VAR.map((v) => { const x = V[v]; return { attrs: { "data-v": v }, cells: [T(`bc_v_${v}`), T(`bc_role_${x.role}`), `${x.correct} / ${x.n}`, numL(x.accuracy, 2), numL(x.balanced_accuracy, 2),
+      `[${numL(x.ci[0], 3)}, ${numL(x.ci[1], 3)}]`, `${numL(x.recall[0], 2)} / ${numL(x.recall[1], 2)}`, x.cv ? `${x.cv.correct} / ${x.cv.n} (${numL(x.cv.correct / x.cv.n, 3)})` : "—"] }; });
+    sec.appendChild(rvSection(T("bc_res_t"), "bc_res", [tn("p", {}, T("bc_res_lead", BC.design.test_counts[0], BC.design.test_counts[1])),
+      tTable([T("bc_h_variant"), T("bc_h_role"), T("bc_h_hits"), T("bc_h_acc"), T("bc_h_bal"), T("bc_h_ci"), T("bc_h_recall"), T("bc_h_cv")], rows, "bc-results"),
+      add(h("div", { class: "bc-conf-grid" }), BC_VAR.map((v) => bcConf(v))),
+      tn("p", { class: "legend small" }, T("bc_res_legend"))]));
+    sec.appendChild(rvSection(T("bc_filter_t"), "bc_filter", [add(h("div", { class: "bc-na" }), dsSt("na"), tn("span", {}, T("bc_filter_na"))),
+      tn("p", { class: "legend small sy-nofilter-campaign" }, T("ds_no_filter"))]));
+  }
+  function bcRes(sec) {
+    const P = BC.published_summary, V = BC.variants, G = BC.graz;
+    const rank = 1 + BC.published.filter((e) => e.acc > V.car.correct).length;
+    const cov = BC.published.filter((e) => e.acc >= 100 * V.car.ci[0] && e.acc <= 100 * V.car.ci[1]).map((e) => e.acc); // the entries the interval covers
+    sec.appendChild(rvSection(T("bc_pub_t"), "bc_pub", [tn("p", {}, T("bc_pub_lead", P.n, P.winner, BC.winner_check, P.median, V.car.correct, rank, P.above)),
+      chartFigure(T("bc_pub_chart"), "bc_pub", (w) => bcPubChart(w), [bcPubLegend()]),
+      tn("p", { class: "legend small" }, T("bc_pub_legend", V.car.correct, ci100(V.car.ci), Math.min(...cov), Math.max(...cov)))]));
+    sec.appendChild(rvSection(T("bc_graz_t"), "bc_graz", [tn("p", {}, T("bc_graz_lead", G.bands.map(([a, b]) => `${numL(a, 0)}–${numL(b, 0)}`).join(" · "), G.n_bipolar)),
+      kvTable([[T("bc_g_rec"), T("bc_g_rec_v", G.n_bipolar, numL(G.loo_best, 3), numL(G.train_accuracy, 3))], [T("bc_g_der"), tn("code", {}, G.derivations.join(" · "))], [T("bc_g_res"), T("bc_g_res_v", V.graz.correct)]]),
+      tn("p", {}, T("bc_graz_diff_t")), add(h("ul", { class: "cp-list" }), [1, 2, 3, 4, 5, 6].map((k) => tn("li", { "data-diff": k }, T(`bc_gd_${k}`))))]));
+    sec.appendChild(rvSection(T("bc_limits_t"), "bc_limits", [add(h("ul", { class: "cp-list" }), [1, 2, 3, 4, 5, 6].map((k) => tn("li", { "data-limit": k }, T(`bc_lim_${k}`))))]));
+    sec.appendChild(bcCite());
+  }
+  function dsSideBySide() { // Pressing (ds006890) next to Benchmark BCI III: the conditions of every figure, then the figure
+    const pd = dsProfile("ds006890"), pb = dsProfile("bci3"), V = BC.variants, P01 = REP && REP.items.P01 ? REP.items.P01 : null;
+    const win = (p) => `[${msL(p.window_ms[0])}, ${p.window_ms[1]}) ms`;
+    const pre = (p) => [T(p.preprocessing.car ? "ds_x_car" : "ds_x_nocar"), p.preprocessing.baseline_ms ? T("ds_x_base", msL(p.preprocessing.baseline_ms[0]), msL(p.preprocessing.baseline_ms[1])) : T("ds_x_nobase"), T("ds_x_z")].join(" + ");
+    const testModel = P01 ? Object.entries(P01.models).find(([, m]) => m.role === "test") : null;
+    const cell = (k, text) => add(h("span", { class: "ds-x-cell" }), dsSt(k), tn("span", {}, text));
+    const c7 = P01 ? P01.variants.representation.cuts.find((c) => c.cut === 7) : null;
+    const others = (REP ? REP.order : []).filter((x) => !pb.available_representations.includes(x));
+    const rows = [
+      ["rec", T("ds_x_rec"), T("ds_x_rec_pressing", pd.n_channels), T("ds_x_rec_bci3", pb.n_channels)],
+      ["task", T("ds_x_task"), T("ds_x_task_pressing", pd.classes.join(" / ")), T("ds_x_task_bci3")],
+      ["win", T("ds_x_win"), `${win(pd)} · ${T("ds_x_win_pressing")}`, `${win(pb)} · ${T("ds_x_win_bci3")}`],
+      ["pre", T("ds_x_pre"), pre(pd), pre(pb)],
+      ["split", T("ds_x_split"), T("ds_x_split_pressing", `${pd.split.initial_train}|${pd.split.validation}|${pd.split.test}`, pd.n_blocks, pd.n_sessions), T("ds_x_split_bci3", BC.design.train, BC.design.test)],
+      ["n", T("ds_x_n"), T("ds_x_n_pressing", intL(pd.trials), REP && REP.campaign ? intL(REP.campaign.trials) : "—", pd.n_blocks), T("ds_x_n_bci3", BC.design.train, BC.design.test)],
+      ["rate", T("ds_x_rate"), `${pd.n_channels} · ${numL(pd.sampling_rate_hz, 0)} Hz`, `${pb.n_channels} · ${numL(pb.sampling_rate_hz, 0)} Hz`],
+      ["model", T("ds_x_model"), P01 ? `P01 · ${testModel ? testModel[0] : "—"}` : "—", `P06 · ${BC.design.model}`],
+      ["res", T("ds_x_res"), P01 ? T("ds_x_res_pressing", numL(P01.metrics.accept_all.mean, 3), numL(P01.metrics.accept_all.sd, 3), P01.seeds.length, pd.n_blocks) : "—", T("ds_x_res_bci3", V.car.correct, numL(V.car.accuracy, 2), ci100(V.car.ci))],
+      ["filter", T("ds_x_filter"), filterOn("ds006890") && c7 ? cell("run", T("ds_x_filter_pressing", numL(c7.rejected_pct, 1), sgnL(c7.delta), ciL(c7.ci))) : cell("na", "—"), cell("na", T("ds_x_filter_na"))],
+      ["reps", T("ds_x_reps"), cell("run", (REP ? REP.order : pd.available_representations).join(" · ")), add(h("span", { class: "ds-x-cell" }), dsSt("run"), tn("span", {}, pb.available_representations.join(" · ")), others.length ? dsSt("pending") : null, others.length ? tn("span", {}, others.join(" · ")) : null)],
+      ["pub", T("ds_x_pub"), T("ds_x_pub_none"), T("ds_x_pub_bci3", pb.published_reference.entries, pb.published_reference.winner, pb.published_reference.median)],
+    ];
+    const kids = [tTable([T("ds_x_row"), T("ds_pressing_short"), T("ds_bci3_short")], rows.map((r) => ({ attrs: { "data-x": r[0] }, cells: r.slice(1) })), "ds-side"),
+      add(h("div", { class: "legend-row ds-st-legend" }), ["run", "pending", "na"].map((k) => add(h("span", { class: "lg" }), dsSt(k), tn("span", {}, T(`ds_st_${k}_d`)))))];
+    if (c7 && filterOn("ds006890")) kids.push(add(h("div", { class: "ds-side-charts" }),
+      chartFigure(T("ds_x_chart_pressing"), "ds_cmp", (w) => cutsChart(P01.variants.representation.cuts.filter((c) => c.cut < 9), w)),
+      add(h("figure", { class: "chart bc-na-fig", "data-bc": "filter-na" }), tn("figcaption", { class: "chart-title" }, T("ds_x_chart_bci3")), add(h("div", { class: "bc-na" }), dsSt("na"), tn("span", {}, T("bc_filter_na"))))));
+    kids.push(tn("p", { class: "legend small" }, T("ds_x_note")));
+    return kids;
+  }
+  function bcCmp(sec) {
+    sec.appendChild(rvSection(T("ds_cmp_t"), "ds_cmp", [tn("p", {}, T("ds_cmp_lead")), ...dsSideBySide()]));
+    { const c = dsCard("cmp"); if (c) sec.appendChild(c); }
+    if (REP && filterOn("ds006890")) sec.appendChild(add(h("div", { class: "elem-go" }), btn(esc(T("ds_go_pressing_cmp")), () => { state.ds = DS.default; openCmp(); }, "btn btn-small btn-accent", { "data-ds-go": "pressing-cmp" })));
+  }
+  function bcCard(where) { // the highlighted card of the benchmark on ds006890's home page and comparison
+    if (!DS || !BC) return null;
+    const V = BC.variants, P = BC.published_summary;
+    return add(h("article", { class: "elem-card ds-card bc-dcard", "data-bc-card": where, translate: "no" }), add(h("h3"), tn("span", { class: "ds-tag" }, T("ds_bci3")), helpBtn("bc")),
+      tn("p", { class: "ds-badge-inline" }, T("ds_bci3_badge")),
+      tn("p", {}, T("bc_card_home", V.car.correct, ci100(V.car.ci), P.winner, P.median)),
+      add(h("div", { class: "elem-go" }), btn(esc(T(where === "home" ? "bc_card_go" : "bc_card_go_cmp")), () => { setDs("bci3"); if (where === "cmp") syGo("cmp"); }, "btn btn-small btn-accent", { "data-bc-go": where })));
+  }
+  function renderBcView(sec) {
+    sec.appendChild(bcHead());
+    if (state.sb !== "home" && state.sb !== "cmp") sec.appendChild(add(h("div", { class: "sec-head sy-block-head" }), tn("h2", {}, `${SY_BLOCKS.indexOf(state.sb) + 1} · ${trString(blockOf[state.sb].title)}`), helpBtn(`bc_b_${state.sb}`)));
+    ({ home: bcHome, carga: bcLoad, pre: bcPre, train: bcTrain, eval: bcEval, res: bcRes, cmp: bcCmp })[state.sb](sec);
+    add(sec, syFoot());
   }
   // ------------------------------------------------------------------ the representation as the pipeline's global state (DEC-0085)
   // P01 shows RUN-0004, the full benchmark (9 models × 8 outer blocks × 3 seeds). Any other representation shows, inside
@@ -3549,7 +4161,8 @@
 
   function renderRepSelect() {
     const wrap = $("#rep-wrap");
-    if (!REP) { wrap.hidden = true; return; }
+    // the profile decides: a dataset with one representation, or without the filter campaign, has no selector (CHG-0032)
+    if (!REP || !filterOn() || (dsProfile() && dsProfile().available_representations.length < 2)) { wrap.hidden = true; return; }
     wrap.hidden = false;
     $("#rep-label").textContent = T("rep_label");
     const sel = $("#rep-select");
@@ -3564,7 +4177,9 @@
     // the study title of the Master Plan (CHG-0026); "Pipeline v2 · EXP-0002" and the run go to the secondary line
     $("#title").textContent = T("app_title");
     $("#title").title = T("nav_home_link");
-    $("#subtitle").textContent = T("subtitle", META.run_id, META.anonymous ? T("build_anon") : T("build_local"), META.title);
+    $("#subtitle").textContent = bciDs() ? T("bc_subtitle", BC.record, BC.report, META.anonymous ? T("build_anon") : T("build_local"))
+      : synthDs() ? T("sy_subtitle", SY.record, SY.report, META.anonymous ? T("build_anon") : T("build_local"))
+      : T("subtitle", META.run_id, META.anonymous ? T("build_anon") : T("build_local"), META.title);
     $("#subtitle").title = $("#subtitle").textContent; // one line in the compact header (CHG-0027); the full text on hover
   }
 
@@ -3666,10 +4281,12 @@
     mounted.length = 0;
     hideTip();
     hideHelp();
+    if (altDs() && (state.step || state.block || state.view || state.elem || state.debug)) state.ds = DS.default; // a page of ds006890 (search, a link): back to it
     $("#map").hidden = state.debug || !!state.view;
     if (state.elem) state.lastElem = state.elem;
     else if (!state.view && !state.debug) state.lastTour = { block: state.block, step: state.step };
     renderHeader();
+    renderDsSelect();
     renderRepSelect();
     renderNav();
     renderHome();
@@ -3680,10 +4297,14 @@
     renderRouteBar();
     renderDetail();
     renderDebug();
+    renderDsView();
+    if (altDs()) for (const id of ["#home", "#frontis", "#map", "#integrity", "#detail", "#rep-view", "#debug-view", "#crumbs", "#routebar"]) {
+      const e = $(id); e.hidden = true; if (id === "#detail" || id === "#rep-view" || id === "#home") e.innerHTML = "";
+    }
     writeHash();
     stickyHeights();
   }
-  function overview() { state.block = null; state.step = null; state.debug = false; state.view = null; state.elem = null; state.back = null; render(); window.scrollTo(0, 0); }
+  function overview() { state.block = null; state.step = null; state.debug = false; state.view = null; state.elem = null; state.back = null; state.sb = "home"; render(); window.scrollTo(0, 0); }
   function openBlock(id) { state.block = id; state.step = null; state.debug = false; state.view = null; state.elem = null; state.back = null; render(); }
   function openRep(id) { state.rep = id; state.route = null; selectStep(BAT_STEP); window.scrollTo(0, 0); }
   function openView(v) { state.view = v; state.block = null; state.step = null; state.debug = false; state.route = null; state.elem = null; state.back = null; render(); window.scrollTo(0, 0); }
@@ -3715,6 +4336,7 @@
     if (state.debug) p.set("v", "debug");
     else if (state.view) p.set("v", state.view);
     if (REP && state.rep) p.set("rep", state.rep);
+    if (DS && state.ds && state.ds !== DS.default) { p.set("ds", state.ds); if (state.sb !== "home") p.set("sb", state.sb); if (state.sc !== "signal") p.set("case", state.sc); }
     if (state.block) p.set("b", state.block);
     if (state.step) p.set("s", state.step);
     if (state.route) { p.set("r", state.route); p.set("i", String(state.ri + 1)); }
@@ -3730,6 +4352,10 @@
     state.debug = p.get("v") === "debug" && !!D.debug;
     state.view = VIEWS.includes(p.get("v")) ? p.get("v") : null;
     state.rep = REP && REP.items[p.get("rep")] ? p.get("rep") : (state.rep || (REP ? REP.order[0] : null));
+    const dsq = p.get("ds"); // CHG-0033: #ds=pressing names ds006890
+    state.ds = DS && DS.items[dsq] ? dsq : DS && DS.aliases && DS.aliases[dsq] ? DS.aliases[dsq] : (DS ? DS.default : null);
+    state.sb = SY_PAGES.includes(p.get("sb")) ? p.get("sb") : "home";
+    state.sc = SY && ["signal", "null"].includes(p.get("case")) && SY.cases[p.get("case")] ? p.get("case") : "signal"; // "null" is a case name, and SY.cases[null] would find it
     state.block = blockOf[p.get("b")] ? p.get("b") : null;
     state.step = D.steps[p.get("s")] ? p.get("s") : null;
     if (REP && p.get("v") === "rep" && !state.step) state.step = BAT_STEP; // the old separate view: now the representation step of block 2
@@ -3739,6 +4365,12 @@
     state.ri = r ? Math.max(0, Math.min(r.steps.length - 1, (parseInt(p.get("i"), 10) || 1) - 1)) : 0;
     state.elem = ELEMS.includes(p.get("elem")) && !state.block && !state.step && !state.view ? p.get("elem") : null;
     state.hs = HS.includes(p.get("hs")) && !state.block && !state.step && !state.view ? p.get("hs") : null;
+    const cmpQ = p.get("v") === "cmp" || p.get("elem") === "comparar" || p.get("elem") === "cmp";
+    if (DS && state.ds !== DS.default) { // CHG-0033: a link to a sheet of the elements or to the comparison, on another dataset, opens that dataset's page
+      const pg = cmpQ ? "cmp" : ELEM_PAGE[p.get("elem")];
+      if (pg && !p.get("sb")) state.sb = pg;
+      if (pg) { state.elem = null; state.view = null; }
+    } else if (cmpQ && REP && filterOn() && !state.block && !state.step) { state.view = "cmp"; state.elem = null; }
     if (LOCALE[p.get("lang")] && p.get("lang") !== LANG) setLang(p.get("lang"), false);
   }
 
@@ -3788,6 +4420,7 @@
   // ------------------------------------------------------------------ wiring
   document.title = TITLE_ES;
   if (REP) $("#rep-select").addEventListener("change", (e) => { state.rep = e.target.value; render(); });
+  if (DS) $("#ds-select").addEventListener("change", (e) => setDs(e.target.value));
   $("#foot").innerHTML = `Generado por <code>build_viewer_data.py</code> el ${esc(META.built)}: ${META.n_refs} fragmentos de código localizados por ancla dentro de su función, ` +
     `${META.n_checks} comprobaciones recalculadas desde los artefactos del run y un SHA-256 por archivo del pipeline. Las micro-trazas muestran valores reales de ${META.samples && META.samples.train_trials ? META.samples.train_trials.length : 0} ensayos de muestra; el resto son agregados.`;
   if (D.debug) $("#debug-btn").hidden = false;
@@ -4131,6 +4764,155 @@
         openView("campaigns"); flush();
       }
       overview(); flush();
+    }
+    if (DS && SY) { // CHG-0032: the Dataset / Benchmark selector and Synth-E2E (RUN-0023, F5.22)
+      overview(); flush();
+      expect(!$("#ds-wrap").hidden && $$("#ds-select option").length === DS.order.length && $("#ds-select").value === DS.default && $("#ds-badge").hidden && !synthDs(),
+        "datasets: the selector lists every dataset, ds006890 by default, no synthetic badge");
+      const pr = dsProfile("ds006890"), ps = dsProfile("synth");
+      expect(pr.folds.length === pr.n_blocks && pr.n_sessions === pr.sessions.length && ps.n_sessions === ps.sessions.length && ps.folds.length === ps.n_blocks && ps.folds.every((f) => f.train + f.test <= ps.n_sessions),
+        "datasets: the two profiles are self-consistent (sessions, blocks, folds)");
+      const card = $('#map [data-ds-card="home"]');
+      expect(!!card && card.textContent.includes(T("ds_synth_badge")), "datasets: the Synth-E2E card on the home page, with its label");
+      if (card) { click($('[data-ds-go="home"]', card), "home card → Synth-E2E"); flush(); }
+      const v = $("#ds-view");
+      expect(synthDs() && !v.hidden && v.dataset.page === "home" && writeHash.last.includes("ds=synth") && $("#ds-select").value === "synth",
+        "synth: opened from the home card, selected and in the address");
+      expect(!$("#ds-badge").hidden && $("#ds-badge").textContent === T("ds_synth_badge") && $("#rep-wrap").hidden && $("#home").hidden && $("#map").hidden && $("#detail").hidden && $("#rep-view").hidden,
+        "synth: the verification label always visible, ds006890's sections hidden, no representation selector");
+      expect($$(".sy-expect tbody tr", v).length === 7 && $(".sy-why", v).textContent.includes(numL(100 * SY.preprocessing.decoy_agree, 1)) && $$("#nav .nav-tab", v.ownerDocument).length === 0,
+        "synth: home with why it exists and the expected / observed table");
+      for (const sc of ["signal", "null"]) {
+        syGo("carga"); flush();
+        const rb = $(`.sy-case [data-case="${sc}"]`, v);
+        if (rb) { click(rb, `case ${sc}`); flush(); }
+        const C = SY.cases[sc];
+        expect(state.sc === sc && v.dataset.case === sc && (sc === "signal" || writeHash.last.includes("case=null")) && $$('#nav .nav-tab[data-sb]').length === SY_BLOCKS.length + 1, `synth ${sc}: the case selected, in the address; five blocks and the comparison in the bar`);
+        expect($$(".sy-trial .chip", v).length === SY.samples.length && $$(".sy-tgrid .sy-cell", v).length === 4 && $$(".sy-tgrid .sy-line", v).length === 8, `synth ${sc}: sample trials at the four stages`);
+        for (let i = 0; i < SY.samples.length; i++) {
+          click($(`.sy-trial [data-trial="${i}"]`, v), `trial ${i}`); flush();
+          const c = SY.samples[i].cases[sc];
+          expect($(".sy-tgrid", v).dataset.trial === String(i) && $(".sy-samples .kv-table", v).textContent.includes(T(`sy_cl_${c.label}`)) &&
+            (c.role !== "test" || $(".sy-samples .kv-table", v).textContent.includes(T(c.accepted ? "sy_t_acc" : "sy_t_rej", numL(c.difficulty, 3), c.bin))), `synth ${sc}: trial ${i}: label, bin and decision`);
+        }
+        syGo("pre"); flush();
+        expect($$(".sy-grid .sy-cell", v).length === 12 && $$(".sy-grid .sy-line", v).length === 24 && $(".sy-grid", v).dataset.case === sc, `synth ${sc}: class means, 3 traces × 4 stages`);
+        expect($$(".sy-diff tbody tr", v).length === SY.preprocessing.class_diff.length && $$(".sy-diff tr.sy-sig", v).length === 6, `synth ${sc}: class differences of F5.22 §3`);
+        expect($$(".sy-cal rect", v).length === ps.n_sessions * ps.n_blocks && $$('.sy-cal [data-role="test"]', v).length === SY.folds.reduce((a, f) => a + f.test.length, 0) &&
+          $$(".sy-folds tbody tr", v).length === ps.n_blocks, `synth ${sc}: the calendar, ${ps.n_sessions} sessions × ${ps.n_blocks} blocks`);
+        syGo("train"); flush();
+        expect(v.textContent.includes(intL(SY.design.n_features)) && v.textContent.includes(T("sy_m_order_v")), `synth ${sc}: the classifier's input and the order of events`);
+        syGo("eval"); flush();
+        expect($$(".sy-nofilter tbody tr", v).length === 3 && ["47", "72", "122"].every((s) => $(`.sy-nofilter tr[data-seed="${s}"]`, v).textContent.includes(intL(C.per_seed[s].correct))), `synth ${sc}: accuracy without filter per seed`);
+        for (const inp of ["representation", "summaries"]) {
+          const ib = $(`.sy-inp [data-input="${inp}"]`, v);
+          if (ib) { click(ib, `input ${inp}`); flush(); }
+          const c7 = C.cuts[inp][SY.shown.cut];
+          expect($$(".sy-cuts-table tbody tr", v).length === 9 && $$(".sy-cuts .fdot", v).length === 9 &&
+            $(`.sy-cuts-table tr[data-cut="${SY.shown.cut}"]`, v).textContent.includes(sgnL(c7.delta)) && $(`.sy-cuts-table tr[data-cut="${SY.shown.cut}"]`, v).textContent.includes(ciL(c7.ci)),
+            `synth ${sc} ${inp}: nine cuts, chart and table, cut ${SY.shown.cut}'s ΔAcc and interval`);
+        }
+        syIns.inp = "representation";
+        syGo("res"); flush();
+        expect($$(".sy-null-table tbody tr", v).length === 9 && $$(".sy-null-table .dcell.excl", v).length === SY.coverage.intervals_excluding_0.length &&
+          $$(".sy-perm-null tbody tr", v).length === SY.coverage.n_intervals && $$(".sy-worked tbody tr", v).length === 3 && $(".sy-cov", v).textContent.includes(numL(SY.coverage.normal["8"], 2)),
+          `synth ${sc}: null control, permutation, coverage note and worked example`);
+      }
+      syGo("cmp"); flush();
+      expect($$(".ds-compare tbody tr", v).length === 8 && $(".ds-compare", v).textContent.includes(numL(SY.cases.signal.accept_all_mean, 3)) && $(".ds-compare", v).textContent.includes(numL(SY.cases.null.accept_all_mean, 3)) &&
+        (!REP || $(".ds-compare", v).textContent.includes(numL(REP.items.P01.metrics.accept_all.mean, 3))) && $$(".ds-reading li", v).length === 3 && !!$(".sy-claim", v), "synth: the comparison with ds006890, its three readings and the pending interpretation");
+      // Alt + arrows walk the synthetic pages; the last page leads back to its home
+      syGo("home"); flush();
+      document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", altKey: true, bubbles: true, cancelable: true })); flush();
+      expect(state.sb === SY_BLOCKS[0], "synth: Alt + → opens block 1");
+      syGo("cmp"); flush();
+      expect(!!$('#ds-view .tour.foot [data-tour="restart"]'), "synth: the last page leads back to the synthetic home");
+      // a dataset without the filter campaign (BCI Competition III-like): the filter's panels go, classification stays
+      const keepS = ps.has_filter_campaign;
+      ps.has_filter_campaign = false;
+      syGo("eval"); flush();
+      expect(!$(".sy-cuts-table", v) && !$(".sy-inp", v) && !!$(".sy-nofilter-campaign", v) && $$(".sy-nofilter tbody tr", v).length === 3, "datasets: has_filter_campaign = false hides the filter's panels and keeps classification");
+      ps.has_filter_campaign = keepS;
+      const sel = $("#ds-select");
+      sel.value = "ds006890"; sel.dispatchEvent(new Event("change", { bubbles: true })); flush();
+      expect(!synthDs() && v.hidden && !$("#home").hidden && $("#ds-badge").hidden && !writeHash.last.includes("ds="), "datasets: back to ds006890 from the selector");
+      const keepR = pr.has_filter_campaign;
+      pr.has_filter_campaign = false;
+      openView("campaigns"); flush();
+      expect(!$('#nav .nav-tab[data-tab="cmp"]') && $("#rep-wrap").hidden, "datasets: ds006890 without a filter campaign would hide the comparison tab and the selector");
+      pr.has_filter_campaign = keepR;
+      overview(); flush();
+      if (REP) {
+        openCmp(); flush();
+        const cc = $('#rep-view [data-ds-card="cmp"]');
+        expect(!!cc, "datasets: the Synth-E2E card in ds006890's comparison");
+        if (cc) { click($('[data-ds-go="cmp"]', cc), "comparison card → Synth-E2E"); flush(); }
+        expect(synthDs() && state.sb === "cmp", "datasets: the comparison card opens Synth-E2E's comparison");
+      }
+      selectStep(ORDER[0]); flush();
+      expect(!synthDs() && state.step === ORDER[0] && !$("#detail").hidden, "datasets: a step of the pipeline (search, links) returns to ds006890");
+      overview(); flush();
+    }
+    if (DS && BC) { // CHG-0033: Benchmark BCI III (RUN-0024, F5.23), the direct links and the dataset comparison
+      overview(); flush();
+      const pb = dsProfile("bci3"), v = $("#ds-view");
+      expect($$("#ds-select option").length === 3 && DS.order.join() === "ds006890,synth,bci3" && pb.n_sessions === 2 && pb.n_blocks === 1 && !pb.has_filter_campaign && pb.n_channels === 64 && pb.window_ms.join() === "0,3000",
+        "bci3: three datasets in the selector; BCI III's profile (2 sessions, 1 block, 64 channels, [0, 3000) ms, no filter campaign)");
+      const card = $('#map [data-bc-card="home"]');
+      expect(!!card && card.textContent.includes(T("ds_bci3_badge")), "bci3: its card on the home page, with its label");
+      const sel = $("#ds-select"); sel.value = "bci3"; sel.dispatchEvent(new Event("change", { bubbles: true })); flush();
+      expect(bciDs() && !v.hidden && v.dataset.ds === "bci3" && v.dataset.page === "home" && writeHash.last.includes("ds=bci3") && !$("#ds-badge").hidden && $("#ds-badge").textContent === T("ds_bci3_badge") && $("#rep-wrap").hidden && $("#home").hidden,
+        "bci3: opened from the selector, in the address, its label visible, ds006890's sections and the representation selector hidden");
+      expect(!!$(".bc-cite", v) && $(".bc-cite", v).textContent.includes("Lal") && $(".bc-cite", v).textContent.includes("NIPS") && $$(".bc-stats .stat", v).length === 4 && $('.bc-stats [data-v="car"] b', v).textContent === "82 / 100",
+        "bci3: home with the dataset card, the required citation and the four tiles (82 / 100)");
+      syGo("carga"); flush();
+      expect($$("#nav .nav-tab[data-sb]").length === SY_BLOCKS.length + 1 && $("#nav .nav-mode.nav-home span").textContent === T("bc_page_home"), "bci3: five blocks and the comparison in the bar");
+      expect($$(".bc-steps tbody tr", v).length === 6 && $$(".bc-trial [data-trial]", v).length === 2, "bci3 load: the six steps of the pressing protocol and the two followed trials");
+      for (let i = 0; i < 2; i++) {
+        click($(`.bc-trial [data-trial="${i}"]`, v), `trial ${i}`); flush();
+        const tr = BC.followed[i];
+        expect($(".bc-route", v).dataset.trial === String(tr.index) && $$(".bc-route li", v).length === 6 && $('.bc-route [data-st="count"] .tag', v).classList.contains(tr.correct ? "ok" : "exp") && $(".bc-route", v).textContent.includes(tr.label),
+          `bci3 load: trial #${tr.index} from its source file to the count`);
+      }
+      syGo("pre"); flush();
+      expect($$(".bc-shift rect.bc-bar", v).length === 12 && $$(".bc-split rect.bc-seg", v).length === 8 && $(".bc-split", v).textContent.includes("6 / 94") && v.textContent.includes(numL(BC.shift.car.mean, 1)),
+        "bci3 pre: the day-2 shift per band (2 × 6 bars) and the predicted classes (4 × 2 segments; 6 / 94 without CAR)");
+      syGo("train"); flush();
+      expect($$(".bc-reps .bc-rep", v).length === (REP ? REP.order.length : 1) && $$('.bc-reps [data-state="run"]', v).length === 1 && !!$('.bc-reps [data-rep="P06"][data-state="run"]', v), "bci3 train: P06 run, the other representations pending");
+      syGo("eval"); flush();
+      const row = (k) => $(`.bc-results tr[data-v="${k}"]`, v).textContent;
+      expect($$(".bc-results tbody tr", v).length === 3 && row("car").includes("82 / 100") && row("nocar").includes("56 / 100") && row("graz").includes("59 / 100") && row("car").includes(numL(0.731, 3)) && row("car").includes(numL(0.89, 3)) && $$(".bc-conf", v).length === 3,
+        "bci3 eval: 82, 56 and 59 / 100, the primary's exact interval [0.731, 0.890], three confusion matrices");
+      const cm = (k) => $$(`.bc-conf[data-v="${k}"] td`, v).map((x) => x.textContent).join();
+      expect(cm("car") === "49,1,17,33" && cm("nocar") === "6,44,0,50" && cm("graz") === "11,39,2,48", "bci3 eval: the confusion matrices [[49, 1], [17, 33]], [[6, 44], [0, 50]], [[11, 39], [2, 48]]");
+      expect(!$(".sy-cuts-table", v) && !$(".sy-inp", v) && !!$('.bc-na [data-st="na"]', v) && !!$(".sy-nofilter-campaign", v), "bci3 eval: no filter panel; the filter marked Not applicable");
+      syGo("res"); flush();
+      expect($$(".bc-pub circle.bc-dot", v).length === 27 && $$(".bc-pub .bc-mark", v).length === 3 && $$("[data-diff]", v).length === 6 && $$("[data-limit]", v).length === 6 && !!$(".bc-cite", v),
+        "bci3 res: 27 published entries, the three variants, the Graz differences, the limits and the citation");
+      syGo("cmp"); flush();
+      expect($$(".ds-side tbody tr", v).length === 12 && !!$('.ds-side [data-x="filter"] [data-st="na"]', v) && !!$('.ds-side [data-x="reps"] [data-st="pending"]', v) && !!$('.ds-side [data-x="filter"] [data-st="run"]', v) && !!$('[data-ds-card="cmp"]', v) && $$(".ds-side-charts .sy-cuts .fdot", v).length === 9,
+        "bci3 cmp: Pressing next to BCI III, Run / Pending / Not applicable, Pressing's filter chart (real rejected %, ΔAcc), the synthetic check one click away");
+      syGo("home"); flush();
+      document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", altKey: true, bubbles: true, cancelable: true })); flush();
+      expect(bciDs() && state.sb === SY_BLOCKS[0], "bci3: Alt + → opens block 1");
+      // direct links
+      readHash(`#ds=bci3&lang=${LANG}`); render(); flush();
+      expect(bciDs() && state.sb === "home", "link: #ds=bci3 opens the benchmark's home");
+      readHash(`#ds=bci3&rep=P06&elem=representaciones&lang=${LANG}`); render(); flush();
+      expect(bciDs() && state.sb === "train" && !state.elem, "link: #ds=bci3&rep=P06&elem=representaciones opens the benchmark's representation page");
+      readHash(`#ds=bci3&elem=comparar&lang=${LANG}`); render(); flush();
+      expect(bciDs() && state.sb === "cmp", "link: #ds=bci3&elem=comparar opens the benchmark's comparison");
+      readHash(`#ds=pressing&rep=P06&elem=representaciones&lang=${LANG}`); render(); flush();
+      expect(!altDs() && state.ds === "ds006890" && state.elem === "representaciones" && state.rep === "P06" && !$("#map").hidden, "link: #ds=pressing&rep=P06&elem=representaciones opens Pressing's sheet of representations with P06");
+      readHash(`#rep=P06&elem=representaciones&lang=${LANG}`); render(); flush();
+      expect(!altDs() && state.elem === "representaciones" && state.rep === "P06", "link: the old #rep=P06&elem=representaciones still opens Pressing");
+      readHash(`#elem=comparar&lang=${LANG}`); render(); flush();
+      expect(!altDs() && state.view === "cmp" && !!$("#rep-view .ds-side") && !!$('#rep-view [data-bc-card="cmp"]') && $$("#rep-view .ds-side-charts .sy-cuts .fdot").length === 9 && writeHash.last.includes("v=cmp"),
+        "link: #elem=comparar opens the comparison, Pressing next to BCI III at its top");
+      readHash(`#ds=synth&lang=${LANG}`); render(); flush();
+      expect(synthDs() && state.sb === "home", "link: #ds=synth opens the synthetic check");
+      if (REP) state.rep = REP.order[0];
+      setDs("ds006890"); overview(); flush();
     }
     { // CHG-0028: the linear walk-through crosses every page from the home page to the comparison, with no dead end, and back
       overview(); flush();
@@ -4694,6 +5476,24 @@
       }
       if (BL) { openView("baseline"); flush(); $$("#rep-view details").forEach((d) => { d.open = true; }); i18nFlush(); left += check($("#rep-view"), `${L}: baseline`); overflow(`${L}: baseline`); overview(); flush(); }
       if (CP) { openView("campaigns"); flush(); i18nFlush(); left += check($("#rep-view"), `${L}: campaigns`); overflow(`${L}: campaigns`); overview(); flush(); }
+      if (DS && SY) { // CHG-0032: every page of Synth-E2E, both cases
+        for (const sc of ["signal", "null"]) for (const pg of SY_PAGES) {
+          setDs("synth"); state.sc = sc; syGo(pg); flush(); $$("#ds-view details").forEach((d) => { d.open = true; }); i18nFlush();
+          left += check($("#ds-view"), `${L}: synth ${sc} ${pg}`) + check($("#nav"), `${L}: synth nav`) + check($("#ds-badge"), `${L}: synth badge`);
+          overflow(`${L}: synth ${sc} ${pg}`);
+        }
+        setDs("ds006890"); state.sc = "signal"; flush(); i18nFlush(); left += check($("#map"), `${L}: home with the dataset cards`);
+      }
+      if (DS && BC) { // CHG-0033: every page of Benchmark BCI III, both followed trials, and the comparison with its new section
+        for (const pg of SY_PAGES) {
+          setDs("bci3"); syGo(pg); flush(); $$("#ds-view details").forEach((d) => { d.open = true; }); i18nFlush();
+          left += check($("#ds-view"), `${L}: bci3 ${pg}`) + check($("#nav"), `${L}: bci3 nav`) + check($("#ds-badge"), `${L}: bci3 badge`);
+          overflow(`${L}: bci3 ${pg}`);
+        }
+        syGo("carga"); flush(); click($('#ds-view .bc-trial [data-trial="1"]'), "trial 1"); flush(); i18nFlush(); left += check($("#ds-view .bc-trials"), `${L}: bci3 trial #2`);
+        setDs("ds006890"); flush();
+        if (REP) { openCmp(); flush(); i18nFlush(); left += check($("#rep-view"), `${L}: comparison with BCI III`); overflow(`${L}: comparison with BCI III`); overview(); flush(); }
+      }
       for (const r of D.routes) { startRoute(r.id); i18nFlush(); left += check($("#routebar"), `${L}: routebar`); routeGo(1); i18nFlush(); left += check($("#routebar"), `${L}: routebar`); }
       state.route = null;
       openSearch(); $("#search-input").value = "zscore"; $("#search-input").dispatchEvent(new Event("input")); i18nFlush();
