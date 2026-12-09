@@ -1262,3 +1262,18 @@ details.drawer.in-tab > .dr-inner { padding: 0; }
 .bb-map td { font-size: .8rem; vertical-align: top; }
 .ds-x-stack { display: flex; flex-direction: column; gap: .2rem; }
 @media (max-width: 760px) { .bb-sel { grid-template-columns: minmax(0, 1fr); } }
+/* CHG-0035: real accuracy next to ΔAcc in the comparison */
+.acc-glob tr.acc-row { cursor: pointer; }
+.acc-glob tr.acc-row:hover td, .acc-glob tr.acc-row:focus-visible td { background: var(--surface-2); }
+.acc-glob tr.current td { background: var(--accent-soft); }
+.acc-ctl { display: flex; flex-direction: column; gap: .35rem; margin: .3rem 0 .5rem; }
+.acc-chart .acc-line { fill: none; stroke-width: 2; }
+.acc-chart .acc-dot { stroke: var(--surface); stroke-width: 1.5; }
+.acc-chart .acc-dot.base { stroke-width: 2.5; }
+.acc-chart .acc-ci { stroke-width: 1.5; opacity: .55; }
+.acc-s-pressing .acc-line, .acc-s-pressing .acc-ci { stroke: var(--series-1); } .acc-s-pressing .acc-dot { fill: var(--series-1); }
+.acc-s-bci3 .acc-line, .acc-s-bci3 .acc-ci { stroke: var(--series-2); } .acc-s-bci3 .acc-dot { fill: var(--series-2); }
+.acc-s-synth_signal .acc-line, .acc-s-synth_signal .acc-ci { stroke: var(--series-3); stroke-dasharray: 5 3; } .acc-s-synth_signal .acc-dot { fill: var(--series-3); }
+.lg-key.line.acc-k-pressing { background: var(--series-1); opacity: 1; } .lg-key.line.acc-k-bci3 { background: var(--series-2); opacity: 1; } .lg-key.line.acc-k-synth_signal { background: var(--series-3); opacity: 1; }
+.acc-tbl-head { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .8rem; margin: .8rem 0 .2rem; }
+.acc-trans td:nth-child(6) { font-weight: 600; white-space: nowrap; }

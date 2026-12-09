@@ -2980,7 +2980,11 @@
     sec.appendChild(add(h("div", { class: "sec-head" }), tn("h2", {}, T("cmp_title")), helpBtn("cmp")));
     sec.appendChild(tn("p", { class: "summary" }, T("cmp_lead")));
     sec.appendChild(prelimNote());
-    if (DS && BC) sec.appendChild(rvSection(T("ds_cmp_t"), "ds_cmp", [tn("p", {}, T("ds_cmp_lead")), ...dsSideBySide(), bcCard("cmp")])); // CHG-0033
+    if (DS && BC) { // CHG-0033 / CHG-0035: every representation without filter, Pressing next to BCI III, the filter with real accuracy
+      sec.appendChild(rvSection(T("acc_glob_t"), "acc_glob", accGlobal()));
+      sec.appendChild(rvSection(T("ds_cmp_t"), "ds_cmp", [tn("p", {}, T("ds_cmp_lead")), ...dsSideBySide()]));
+      sec.appendChild(rvSection(T("acc_flt_t"), "acc_flt", [...accFilter(), bcCard("cmp")]));
+    }
     const head = [T("h_rep"), T("m_status"), T("m_runs"), T("m_dims"), T("m_accept_all"), T("m_vs_p01"), T("m_half"), T("m_dev"), T("m_nconv"), T("m_auroc"), T("m_minutes")];
     const F = CAMP() ? REP.campaign.findings : null;
     const rows = ids.map((id) => {
@@ -3864,18 +3868,13 @@
     ];
     const kids = [BB ? bbChips("cmp") : null, tTable([T("ds_x_row"), T("ds_pressing_short"), T("ds_bci3_short")], rows.map((r) => ({ attrs: { "data-x": r[0] }, cells: r.slice(1) })), "ds-side"),
       add(h("div", { class: "legend-row ds-st-legend" }), ["run", "pending", "na", "mem"].map((k) => add(h("span", { class: "lg" }), dsSt(k), tn("span", {}, T(`ds_st_${k}_d`)))))];
-    const bpts = BB ? BB.filter[rep].representation.own.filter((c) => c.cut < 9 && c.delta != null).map((c) => ({ ...c, ci: c.ci || [c.delta, c.delta] })) : [];
-    const naFig = (key, kidsIn) => add(h("figure", { class: "chart bc-na-fig", "data-bc": key }), tn("figcaption", { class: "chart-title" }, BB ? T("ds_x_chart_bci3_bb", rep) : T("ds_x_chart_bci3")), kidsIn);
-    const bciFig = !BB ? naFig("filter-na", add(h("div", { class: "bc-na" }), dsSt("na"), tn("span", {}, T("bc_filter_na"))))
-      : bpts.length ? chartFigure(T("ds_x_chart_bci3_bb", rep), "bb_filter", (w) => cutsChart(bpts, w))
-        : naFig("filter-none", tn("p", { class: "legend" }, T("bb_filter_none")));
-    if (IT && filterOn("ds006890")) kids.push(add(h("div", { class: "ds-side-charts" }),
-      chartFigure(T("ds_x_chart_pressing", rep), "ds_cmp", (w) => cutsChart(IT.variants.representation.cuts.filter((c) => c.cut < 9), w)), bciFig));
     kids.push(tn("p", { class: "legend small" }, T(BB ? "ds_x_note_bb" : "ds_x_note")));
     return kids.filter(Boolean);
   }
   function bcCmp(sec) {
+    sec.appendChild(rvSection(T("acc_glob_t"), "acc_glob", accGlobal())); // CHG-0035
     sec.appendChild(rvSection(T("ds_cmp_t"), "ds_cmp", [tn("p", {}, T("ds_cmp_lead")), ...dsSideBySide()]));
+    sec.appendChild(rvSection(T("acc_flt_t"), "acc_flt", accFilter()));
     { const c = dsCard("cmp"); if (c) sec.appendChild(c); }
     if (REP && filterOn("ds006890")) sec.appendChild(add(h("div", { class: "elem-go" }), btn(esc(T("ds_go_pressing_cmp")), () => { state.ds = DS.default; openCmp(); }, "btn btn-small btn-accent", { "data-ds-go": "pressing-cmp" })));
   }
@@ -3952,6 +3951,109 @@
     const C = BB.test_counts;
     return drawer("bb-map-drawer", T("bb_map_t"), T("bb_map_hint", C.same, C.adapted, C.no_equivalent, C.pending), "bb_map",
       [tTable([T("bb_h_test"), T("bb_h_status"), T("bb_h_pressing"), T("bb_h_here"), T("bb_h_why")], rows, "bb-map")]);
+  }
+  // ---- CHG-0035: real accuracy next to ΔAcc in the comparison. Every value is one the build already pins and checks:
+  // Pressing (RUN-0019: accept-all and the mean accuracy among accepted per cut), BCI III (RUN-0025: own-MLP hits, accuracy
+  // among accepted; RUN-0024's 82 / 100), Synth-E2E (RUN-0023). ΔAcc = 100 × (accuracy among accepted − accuracy without filter).
+  const accIns = { mode: "acc", inp: "representation", bench: "pressing" };
+  const pctL = (f) => (f == null ? "—" : `${numL(100 * f, 1)} %`);
+  const ACC_REPS = () => (BB ? BB.reps : REP ? REP.order : []);
+  function accSeries(bench, rep, inp) { // {label, base, n, pts: [{cut, rej, acc, delta, ci}]} or null
+    if (bench === "pressing") {
+      const it = REP && REP.items[rep], v = it && it.variants[inp];
+      if (!v) return null;
+      return { key: bench, label: T("acc_b_pressing"), base: it.metrics.accept_all.mean, n: REP.campaign ? REP.campaign.trials : null,
+        pts: v.cuts.map((c) => ({ cut: c.cut, rej: c.rejected_pct, acc: c.accuracy && c.accuracy.mean != null ? c.accuracy.mean : null, delta: c.delta, ci: c.ci })) };
+    }
+    if (bench === "bci3") {
+      if (!BB || !BB.filter[rep] || !BB.filter[rep][inp]) return null;
+      return { key: bench, label: T("acc_b_bci3"), base: BB.seeds.reduce((a, s) => a + BB.own[rep][s].hits, 0) / (100 * BB.seeds.length), n: BC.design.test,
+        pts: BB.filter[rep][inp].own.map((c) => ({ cut: c.cut, rej: c.rejected_pct, acc: c.accuracy, delta: c.delta, ci: c.ci })) };
+    }
+    const sc = bench === "synth_null" ? "null" : "signal";
+    if (!SY || rep !== "P01" || !SY.cases[sc]) return null;
+    const C = SY.cases[sc];
+    return { key: bench, label: T(`acc_b_${bench}`), base: C.accept_all_mean, n: C.per_seed["47"].n,
+      pts: C.cuts[inp].map((c) => ({ cut: c.cut, rej: c.rejected_pct, acc: c.accuracy, delta: c.delta, ci: c.ci })) };
+  }
+  function accGlobal() { // every representation, every benchmark, without filter (0 % rejected); a row selects the representation
+    const sd = bbSeed(), rows = ACC_REPS().map((id) => {
+      const it = REP && REP.items[id], ps = it ? it.metrics.accept_all : null;
+      const press = ps ? `${pctL(ps.mean)} · ${T("acc_seed", sd)} ${pctL(ps.values[bbSeedIdx(it)])}` : "—";
+      const own = BB && BB.own[id] ? BB.own[id] : null;
+      const bci = own ? `${pctL(BB.seeds.reduce((a, s) => a + own[s].hits, 0) / (100 * BB.seeds.length))} · ${T("acc_seed", sd)} ${pctL(own[sd].hits / 100)}` : "—";
+      const ini = id === "P06" ? pctL(BC.variants.car.accuracy) : "—";
+      const syn = SY && id === "P01" ? `${pctL(SY.cases.signal.accept_all_mean)} · ${pctL(SY.cases.null.accept_all_mean)}` : "—";
+      const tr = add(h("tr", { "data-rep": id, class: `acc-row${id === bbRep() ? " current" : ""}`, tabindex: "0", role: "button", "aria-pressed": String(id === bbRep()) }),
+        add(h("td"), REP && REP.items[id] ? tn("span", { class: "rep-chip", style: `--c:${repColor(id)}` }, id) : tn("span", {}, id), tn("span", { class: "cmp-name" }, REP && REP.items[id] ? ` ${repName(id)}` : "")),
+        tn("td", { "data-b": "pressing" }, press), tn("td", { "data-b": "bci3" }, bci), tn("td", { "data-b": "initial" }, ini), tn("td", { "data-b": "synth" }, syn));
+      const pick = () => { state.rep = id; render(); };
+      tr.addEventListener("click", pick);
+      tr.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pick(); } });
+      return tr;
+    });
+    const head = [T("h_rep"), T("acc_g_pressing", REP && REP.campaign ? intL(REP.campaign.trials) : "—"), T("acc_g_bci3", BC.design.test), T("acc_g_initial", BC.design.test),
+      SY ? T("acc_g_synth", intL(SY.cases.signal.per_seed["47"].n)) : "—"];
+    return [tn("p", {}, T("acc_glob_lead")), BB ? bbChips("glob") : null,
+      add(h("div", { class: "table-wrap acc-glob", translate: "no" }), add(h("table"), add(h("thead"), add(h("tr"), head.map((x) => tn("th", {}, x)))), add(h("tbody"), rows))),
+      tn("p", { class: "legend small" }, T("acc_glob_legend", sd))].filter(Boolean);
+  }
+  function accChart(series, mode, W) { // x = real rejected %; y = accuracy among accepted (%) from the 0 %-rejected origin, or ΔAcc (pp)
+    const Wd = Math.max(280, Math.min(W, 760)), H = 260, pad = { l: 46, r: 12, t: 24, b: 38 };
+    const P = series.map((s) => ({ ...s, pts: [{ cut: null, rej: 0, acc: s.base, delta: 0, ci: null }, ...s.pts.filter((p) => p.cut < 9 && p.acc != null && p.delta != null)].sort((a, b) => a.rej - b.rej) }));
+    let Y0 = 0, Y1 = 100;
+    if (mode === "delta") {
+      const vals = P.flatMap((s) => s.pts.flatMap((p) => [p.delta, ...(p.ci || [])])).filter((v) => v != null);
+      Y0 = Math.floor(Math.min(-1, ...vals)); Y1 = Math.ceil(Math.max(1, ...vals));
+    }
+    const X = scale(0, 100, pad.l, Wd - pad.r), Y = scale(Y0, Y1, H - pad.b, pad.t), yv = (p) => (mode === "acc" ? 100 * p.acc : p.delta);
+    const svg = s("svg", { width: Wd, height: H, viewBox: `0 0 ${Wd} ${H}`, class: `svg-chart acc-chart mode-${mode}`, role: "img", "aria-label": T(mode === "acc" ? "acc_chart_acc" : "acc_chart_delta") });
+    (mode === "acc" ? [0, 25, 50, 75, 100] : ticks(Y0, Y1, 5)).forEach((v) => {
+      svg.appendChild(s("line", { x1: pad.l, x2: Wd - pad.r, y1: Y(v), y2: Y(v), class: (mode === "acc" ? v === 50 : v === 0) ? "chance" : "grid" }));
+      svg.appendChild(s("text", { x: pad.l - 5, y: Y(v) + 4, class: "tick", "text-anchor": "end" }, mode === "acc" ? `${v}` : sgnL(v, 0)));
+    });
+    if (mode === "acc") svg.appendChild(s("text", { x: Wd - pad.r, y: Y(50) - 4, class: "tick", "text-anchor": "end" }, T("chance")));
+    [0, 25, 50, 75, 100].forEach((v) => svg.appendChild(s("text", { x: X(v), y: H - pad.b + 15, class: "tick", "text-anchor": "middle" }, `${v}`)));
+    svg.appendChild(s("text", { x: (pad.l + Wd - pad.r) / 2, y: H - 4, class: "axis-title", "text-anchor": "middle" }, T("lb_pareto_x")));
+    svg.appendChild(s("text", { x: 4, y: 12, class: "axis-title" }, T(mode === "acc" ? "acc_y_acc" : "acc_y_delta")));
+    P.forEach((sr) => {
+      const g = s("g", { class: `acc-s acc-s-${sr.key}`, "data-series": sr.key });
+      g.appendChild(s("path", { d: sr.pts.map((p, i) => `${i ? "L" : "M"}${X(p.rej).toFixed(1)},${Y(yv(p)).toFixed(1)}`).join(" "), class: "acc-line" }));
+      sr.pts.forEach((p) => {
+        if (mode === "delta" && p.ci) g.appendChild(s("line", { x1: X(p.rej), x2: X(p.rej), y1: Y(p.ci[0]), y2: Y(p.ci[1]), class: "acc-ci" }));
+        const d = s("circle", { cx: X(p.rej), cy: Y(yv(p)), r: p.cut == null ? 5 : 4, class: `acc-dot${p.cut == null ? " base" : ""}`, "data-cut": p.cut == null ? "base" : p.cut });
+        d.addEventListener("pointermove", (ev) => showTip(ev, p.cut == null ? `${sr.label} · ${T("acc_base")}` : `${sr.label} · ${T("h_cut")} ${p.cut}`, [
+          [T("lb_pareto_x"), `${numL(p.rej, 1)} %`], [T("acc_h_accepted"), `${numL(100 - p.rej, 1)} %`],
+          [T("acc_h_trans"), `${pctL(sr.base)} → ${pctL(p.acc)}`], [`${T("lb_h_delta")} (pp)`, sgnL(p.delta, 1)], [T("acc_h_ci"), p.ci ? ciL(p.ci, 1) : "—"]]));
+        d.addEventListener("pointerleave", hideTip);
+        g.appendChild(d);
+      });
+      svg.appendChild(g);
+    });
+    return svg;
+  }
+  const accLegend = (series) => add(h("div", { class: "legend-row acc-legend" }), series.map((sr) => add(h("span", { class: "lg" }), h("span", { class: `lg-key line acc-k-${sr.key}` }), tn("span", {}, `${sr.label} · ${T("acc_base")} ${pctL(sr.base)}`))));
+  function accTransTable(sr) { // each cut read directly: rejected and accepted share, accuracy before and after, the transition, ΔAcc and its interval
+    const rows = sr.pts.map((p) => ({ attrs: { "data-cut": p.cut, class: p.ci && (p.ci[0] > 0 || p.ci[1] < 0) ? "excl" : null },
+      cells: [String(p.cut), `${numL(p.rej, 1)} %`, `${numL(100 - p.rej, 1)} %`, pctL(sr.base), pctL(p.acc), p.acc == null ? "—" : `${pctL(sr.base)} → ${pctL(p.acc)}`,
+        p.delta == null ? "—" : `${sgnL(p.delta, 1)} pp ${p.ci ? ciL(p.ci, 1) : "n/e"}`] }));
+    return tTable([T("acc_h_cut"), T("lb_pareto_x"), T("acc_h_accepted"), T("acc_h_base"), T("acc_h_after"), T("acc_h_trans"), T("acc_h_delta_ci")], rows, "acc-trans");
+  }
+  function accFilter() { // the filter in the comparison: Pressing and BCI III (and Synth-E2E for P01) on the same axes, then one benchmark's table
+    const rep = bbRep(), inp = accIns.inp;
+    const series = ["pressing", "bci3", ...(rep === "P01" ? ["synth_signal"] : [])].map((b) => accSeries(b, rep, inp)).filter(Boolean);
+    const seg = (cls, list, cur, set, key) => add(h("div", { class: `chips ${cls}`, role: "radiogroup" }), list.map((k) =>
+      btn(esc(T(`${key}${k}`)), () => { set(k); render(); }, "chip", { role: "radio", "data-k": k, "aria-checked": String(cur === k) })));
+    const benches = ["pressing", "bci3", ...(rep === "P01" && SY ? ["synth_signal", "synth_null"] : [])];
+    if (!benches.includes(accIns.bench)) accIns.bench = "pressing";
+    const tbl = accSeries(accIns.bench, rep, inp);
+    return [add(h("div", { class: "acc-ctl" }), BB ? bbChips("flt", false) : null, seg("acc-mode", ["acc", "delta"], accIns.mode, (k) => { accIns.mode = k; }, "acc_mode_"),
+      seg("acc-inp", ["representation", "summaries"], inp, (k) => { accIns.inp = k; }, "acc_inp_")),
+    chartFigure(T(accIns.mode === "acc" ? "acc_chart_acc_t" : "acc_chart_delta_t", rep, T(`acc_inp_${inp}`)), "acc_flt", (w) => accChart(series, accIns.mode, w), [accLegend(series)]),
+    tn("p", { class: "legend small" }, T("acc_chart_legend")),
+    add(h("div", { class: "acc-tbl-head" }), tn("strong", {}, T("acc_tbl_t", rep, T(`acc_inp_${inp}`))), seg("acc-bench", benches, accIns.bench, (k) => { accIns.bench = k; }, "acc_b_")),
+    tn("p", { class: "small acc-note", "data-bench": accIns.bench }, T(`acc_note_${accIns.bench}`, tbl && tbl.n != null ? intL(tbl.n) : "—")),
+    tbl ? accTransTable(tbl) : tn("p", { class: "legend" }, "—")].filter(Boolean);
   }
   // ------------------------------------------------------------------ the representation as the pipeline's global state (DEC-0085)
   // P01 shows RUN-0004, the full benchmark (9 models × 8 outer blocks × 3 seeds). Any other representation shows, inside
@@ -4993,7 +5095,7 @@
       if (BB) expect($$(".bb-map tbody tr", v).length === 35 && $$('.bb-map [data-st="t_no_equivalent"]', v).length === BB.test_counts.no_equivalent && $$('.bb-map [data-st="t_pending"]', v).length === BB.test_counts.pending, "bb res: the 35 tests of the battery and their states");
       syGo("cmp"); flush();
       expect($$(".ds-side tbody tr", v).length === 15 && !!$('.ds-side [data-x="base"] [data-st="na"]', v) && !!$('.ds-side [data-x="chrono"] [data-st="na"]', v) && $$('.ds-side [data-x="w500"] [data-st="pending"]', v).length === 2 &&
-        !!$('[data-ds-card="cmp"]', v) && $$(".ds-side-charts .sy-cuts .fdot", v).length >= 9, "bci3 cmp: Pressing next to BCI III with its technical card, Not applicable (design), Pending (500-ms window), the filter charts, the synthetic check one click away");
+        !!$('[data-ds-card="cmp"]', v) && $$(".acc-chart .acc-s", v).length >= 2, "bci3 cmp: Pressing next to BCI III with its technical card, Not applicable (design), Pending (500-ms window), the filter charts, the synthetic check one click away");
       if (BB) {
         expect($('.ds-side [data-x="res"]', v).textContent.includes(`${BB.own.P11["72"].hits} / 100`) && $('.ds-side [data-x="res"]', v).textContent.includes(`${BC.variants.car.correct} / 100`) && !$('.ds-side [data-x="lda"] [data-st="mem"]', v),
           "bci3 cmp: P11 · seed 72 carried over from the train page: its own MLP and the initial test side by side; LDA run for P11");
@@ -5015,7 +5117,7 @@
       readHash(`#rep=P06&elem=representaciones&lang=${LANG}`); render(); flush();
       expect(!altDs() && state.elem === "representaciones" && state.rep === "P06", "link: the old #rep=P06&elem=representaciones still opens Pressing");
       readHash(`#elem=comparar&lang=${LANG}`); render(); flush();
-      expect(!altDs() && state.view === "cmp" && !!$("#rep-view .ds-side") && !!$('#rep-view [data-bc-card="cmp"]') && $$("#rep-view .ds-side-charts .sy-cuts .fdot").length === 9 && writeHash.last.includes("v=cmp"),
+      expect(!altDs() && state.view === "cmp" && !!$("#rep-view .ds-side") && !!$('#rep-view [data-bc-card="cmp"]') && $$("#rep-view .acc-glob tbody tr").length === ACC_REPS().length && $$("#rep-view .acc-chart .acc-s").length >= 2 && writeHash.last.includes("v=cmp"),
         "link: #elem=comparar opens the comparison, Pressing next to BCI III at its top");
       readHash(`#ds=synth&lang=${LANG}`); render(); flush();
       expect(synthDs() && state.sb === "home", "link: #ds=synth opens the synthetic check");
@@ -5024,6 +5126,25 @@
         expect(bciDs() && state.sb === "train" && state.rep === "P12" && state.seed === 122 && $(".bb-sel").dataset.rep === "P12" && $(".bb-sel").dataset.seed === "122", "link: #ds=bci3&rep=P12&seed=122&elem=representaciones opens that run");
         readHash(`#elem=comparar&rep=P06&seed=72&lang=${LANG}`); render(); flush();
         expect(state.view === "cmp" && $('#rep-view .ds-side [data-x="res"]').textContent.includes(`${BB.own.P06["72"].hits} / 100`), "link: #elem=comparar&rep=P06&seed=72: the comparison of Pressing follows the representation and the seed");
+      }
+      if (BB) { // CHG-0035: the global table, the real-accuracy chart and its toggle, the transition table
+        readHash(`#elem=comparar&lang=${LANG}`); render(); flush();
+        const rv = $("#rep-view");
+        expect($$(".acc-glob tbody tr", rv).length === 6 && $$(".acc-glob td[data-b]", rv).length === 24 && $('.acc-glob tr[data-rep="P06"] td[data-b="initial"]', rv).textContent === pctL(BC.variants.car.accuracy) &&
+          $('.acc-glob tr[data-rep="P01"] td[data-b="synth"]', rv).textContent.includes(pctL(SY.cases.signal.accept_all_mean)), "acc: the global table, 6 representations × 4 benchmarks, the initial test on P06 and Synth-E2E on P01");
+        click($('.acc-glob tr[data-rep="P11"]', rv), "row P11"); flush();
+        const rv2 = $("#rep-view"), bs = accSeries("bci3", "P11", "representation");
+        expect(state.rep === "P11" && writeHash.last.includes("rep=P11") && $(".acc-glob tr.current", rv2).dataset.rep === "P11" && $(".acc-chart", rv2).classList.contains("mode-acc") &&
+          $$(".acc-chart .acc-s", rv2).length === 2 && $$('.acc-chart .acc-dot[data-cut="base"]', rv2).length === 2, "acc: a row selects P11; % Acc real by default, both benchmarks from their 0 %-rejected origin");
+        click($('.acc-bench [data-k="bci3"]', rv2), "bench bci3"); flush();
+        const r0 = $('.acc-trans tr[data-cut="0"]', $("#rep-view"));
+        expect(r0.textContent.includes(`${pctL(bs.base)} → ${pctL(bs.pts[0].acc)}`) && r0.textContent.includes(`${pctL(0.61)} → ${pctL(0.6707822909950569)}`) && r0.textContent.includes(sgnL(6.078229099505695, 1)) &&
+          r0.textContent.includes(ciL([-3.3983211703840763, 14.994929400478444], 1)) && $$(".acc-trans tbody tr").length === 10 && $(".acc-note").dataset.bench === "bci3", "acc: the transition table of BCI III, P11, cut 0: 61.0 % → 67.1 %, +6.1 pp [−3.4; +15.0]");
+        click($('.acc-mode [data-k="delta"]'), "mode delta"); flush();
+        expect($(".acc-chart").classList.contains("mode-delta") && $$(".acc-chart .acc-ci").length > 0, "acc: the toggle shows ΔAcc (pp) with intervals");
+        click($('.acc-glob tr[data-rep="P01"]'), "row P01"); flush();
+        expect($$(".acc-chart .acc-s").length === 3 && !!$('.acc-bench [data-k="synth_null"]'), "acc: P01 adds Synth-E2E to the chart and its two cases to the table");
+        accIns.mode = "acc"; accIns.inp = "representation"; accIns.bench = "pressing";
       }
       state.seed = 47;
       if (REP) state.rep = REP.order[0];
