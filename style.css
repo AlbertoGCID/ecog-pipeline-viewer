@@ -1246,3 +1246,19 @@ details.drawer.in-tab > .dr-inner { padding: 0; }
 @media (max-width: 760px) { .ds-side-charts { grid-template-columns: minmax(0, 1fr); } .bc-route li b { min-width: 0; } }
 .ds-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(380px, 100%), 1fr)); gap: 10px; max-width: 60rem; margin: .6rem auto; }
 .ds-cards .ds-card { margin: 0; }
+/* CHG-0034: RUN-0025's battery inside Benchmark BCI III */
+.tag.mem { background: var(--bad-soft); color: var(--bad); border: 1px solid var(--bad); }
+.tag.t_same { background: var(--good-soft); color: var(--good); }
+.tag.t_adapted { background: var(--accent-soft); color: var(--accent); }
+.tag.t_no_equivalent { background: var(--surface-3); color: var(--muted); border: 1px dashed var(--line); }
+.tag.t_pending { background: var(--accent-soft); color: var(--amber); border: 1px solid var(--amber); }
+.bb-chips { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .6rem; margin: .4rem 0 .6rem; }
+.bb-filter-ctl { display: flex; flex-direction: column; gap: .3rem; margin: .3rem 0; }
+.bb-filter-ctl .chips { flex-wrap: wrap; }
+.bb-sel { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 12px; align-items: start; margin: .4rem 0; }
+.bb-own tr.current td { background: var(--accent-soft); }
+.bb-own .bb-cur { font-weight: 700; text-decoration: underline; }
+.bb-mem { margin-top: .5rem; }
+.bb-map td { font-size: .8rem; vertical-align: top; }
+.ds-x-stack { display: flex; flex-direction: column; gap: .2rem; }
+@media (max-width: 760px) { .bb-sel { grid-template-columns: minmax(0, 1fr); } }
