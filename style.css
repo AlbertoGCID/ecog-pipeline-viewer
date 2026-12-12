@@ -467,6 +467,7 @@ svg.schema { display: block; }
 .chain-info { font-size: .84rem; }
 .ci-head { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; }
 .ci-note { margin: .25rem 0; color: var(--muted); }
+.ci-io, .ci-ops { margin: .25rem 0; overflow-wrap: anywhere; }
 .ci-title { font-size: .8rem; font-weight: 700; color: var(--muted); margin: .3rem 0 .1rem; }
 /* hierarchy days → runs → trials → train / test */
 .hier .hlevel { font: 700 11.5px var(--sans); fill: var(--muted); letter-spacing: .02em; }
@@ -1277,3 +1278,42 @@ details.drawer.in-tab > .dr-inner { padding: 0; }
 .lg-key.line.acc-k-pressing { background: var(--series-1); opacity: 1; } .lg-key.line.acc-k-bci3 { background: var(--series-2); opacity: 1; } .lg-key.line.acc-k-synth_signal { background: var(--series-3); opacity: 1; }
 .acc-tbl-head { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .8rem; margin: .8rem 0 .2rem; }
 .acc-trans td:nth-child(6) { font-weight: 600; white-space: nowrap; }
+/* CHG-0041: the stage-by-stage inspector and FordA / FordB */
+.st-insp { display: flex; flex-direction: column; gap: .5rem; }
+.st-ctl { display: flex; flex-wrap: wrap; gap: .4rem .8rem; align-items: center; }
+.st-chain { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem; }
+.st-arrow { color: var(--muted); }
+.st-stage.na { opacity: .7; border-style: dashed; }
+.st-stage .tag { margin-left: .3rem; }
+.st-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); gap: 10px; }
+.st-col { margin: 0; min-width: 0; }
+.st-line { fill: none; stroke-width: 1.4; }
+.st-band { stroke: none; opacity: .22; }
+.st-c0, .lg-key.line.st-c0 { stroke: var(--series-1); fill: var(--series-1); background: var(--series-1); opacity: 1; }
+.st-c1, .lg-key.line.st-c1 { stroke: var(--series-2); fill: var(--series-2); background: var(--series-2); opacity: 1; }
+.st-line.st-c0, .st-line.st-c1 { fill: none; }
+.st-band.st-c0, .st-band.st-c1 { opacity: .22; }
+/* the operation's input (grey) and result (blue) on one axis; the discarded span and the baseline window */
+:root { --st-in: #8c8178; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --st-in: #93877b; } }
+:root[data-theme="dark"] { --st-in: #93877b; }
+.st-in, .lg-key.line.st-in { stroke: var(--st-in); fill: var(--st-in); background: var(--st-in); }
+.st-out, .lg-key.line.st-out { stroke: var(--series-1); fill: var(--series-1); background: var(--series-1); }
+.st-line.st-in { fill: none; stroke-width: 2; }
+.st-line.st-out { fill: none; stroke-width: 1.4; }
+.st-band.st-in { opacity: .18; }
+.st-band.st-out { opacity: .22; }
+.st-shade { stroke: none; }
+.st-shade.drop, .lg-key.st-shade-k.drop { fill: var(--series-2); background: var(--series-2); opacity: .12; }
+.lg-key.st-shade-k.drop { opacity: .3; width: 14px; height: 10px; display: inline-block; }
+.st-shade.win { fill: var(--muted); opacity: .1; }
+.st-shade-t { fill: var(--muted); }
+.st-ops { margin: .1rem 0; font-size: .88rem; overflow-wrap: anywhere; }
+.st-zexpl { margin-top: .1rem; }
+.st-table td:first-child { font-weight: 600; white-space: nowrap; }
+.st-note { margin: .2rem 0; }
+.fd-card { border-left: 3px solid var(--series-3); margin-bottom: .6rem; }
+.fd-badge { border-left: 3px solid var(--series-3); }
+.ds-badge[data-ds="ford"] { background: var(--series-3); color: #fff; }
+.fd-panel tr.current td, .fd-cons tr.current td { background: var(--accent-soft); }
+.fd-disc p { margin: .15rem 0; }

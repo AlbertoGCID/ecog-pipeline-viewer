@@ -1262,14 +1262,20 @@
       $$(".chain-step", chain).forEach((b) => b.setAttribute("aria-checked", String(b.dataset.stage === cur.id)));
       info.innerHTML = "";
       info.appendChild(h("div", { class: "ci-head" }, `<b>${cur.n}. ${esc(cur.name)}</b> <span class="muted">operación</span> <code>${esc(cur.op)}</code> <span class="muted">archivo</span> <code>${esc(cur.source)}</code>`));
-      info.appendChild(h("p", { class: "ci-note" }, overlay ? `En gris, la etapa ${prev.n} (${esc(prev.name)}) sobre el mismo eje: lo que cambia es exactamente lo que hace esta operación.`
-        : prev ? `La etapa ${prev.n} está en ${esc(prev.unit)} y esta en ${esc(cur.unit)}: no se superponen. Los valores salen de aplicar μ y σ de entrenamiento (tabla de abajo).` : "Primera etapa: la ventana tal como se leyó del EDF."));
+      // CHG-0041 follow-up: input (grey) and result (blue) named by number and role, and what the operation subtracted in this trial
+      if (prev) info.appendChild(h("p", { class: "ci-io" }, `<span class="muted">entrada</span> <b>${esc(prev.in)}</b> → <span class="muted">resultado</span> <b>${esc(cur.out)}</b>`));
+      if (cur.id === "car" && C.car_ref) info.appendChild(h("p", { class: "ci-ops", "data-op": "car" }, `Referencia espacial restada (media en el tiempo, ensayo ${esc(C.short)}): ${C.car_ref.map(([g, , val]) => `<code>${esc(g)} = ${fmt(val, 4)} µV</code>`).join(" · ")}. En cada instante es la media de los canales de su grupo.`));
+      if (cur.id === "base" && C.base_off) info.appendChild(h("p", { class: "ci-ops", "data-op": "base" }, `Media restada en <code>[${fmt(C.base_win[0], 4)}, ${fmt(C.base_win[1], 4)}) ms</code>: ${C.base_off.map(([c, val]) => `<code>${esc(c)} = ${fmt(val, 4)} µV</code>`).join(" · ")}.`));
+      info.appendChild(h("p", { class: "ci-note" }, cur.id === "crop" ? `En gris, la señal completa de ${C.n_full} muestras; la franja marcada se descarta (${C.n_full - C.n_crop} muestras) y en azul queda la señal recortada de ${C.n_crop} muestras, sobre el mismo eje.`
+        : overlay ? `En gris, la etapa ${prev.n} (${esc(prev.name)}) sobre el mismo eje: lo que cambia es exactamente lo que hace esta operación.`
+        : prev ? `El z-score resta a cada canal su μ de entrenamiento y lo divide por su σ (tabla de abajo), ambas constantes: la forma de onda se conserva y el eje vertical pasa de µV a z, desviaciones típicas respecto a la media de entrenamiento. Arriba, la entrada en µV; abajo, el resultado en z.` : "Primera etapa: la ventana tal como se leyó del EDF."));
       if (cur.params) info.appendChild(add(h("div", { class: "sp-params" }), h("div", { class: "ci-title" }, "μ y σ de entrenamiento de estos canales, leídas de zscore/fold-00/fit.json"), table(["canal", "μ_train (µV)", "σ_train (µV)"], cur.params.map((r) => r.map(String)), esc)));
       if (cur.step !== st.id && D.steps[cur.step]) info.appendChild(btn(`Ir al paso de esta etapa: ${esc(D.steps[cur.step].title)} →`, () => selectStep(cur.step, { from: "dep" }), "btn btn-small btn-accent", { "data-goto": cur.step }));
       plot.innerHTML = "";
-      const series = (overlay ? [{ ...prev, role: "before", name: `${prev.n}. ${prev.name}` }] : []).concat([{ ...cur, role: "after", name: `${cur.n}. ${cur.name}` }]);
-      plot.appendChild(stripVisual(waveformVisual({ kind: "waveform", title: "", fs: C.fs, unit: cur.unit, channels: C.channels, groups: C.groups, range: [S[0].t0, 0],
-        marks: [{ t: 0, label: "onset" }], series, bands: cur.bands || [], keep: cur.keep || (cur.id === "z" ? [S[3].t0, 0] : null) })));
+      const wv = (series, unit, bands) => stripVisual(waveformVisual({ kind: "waveform", title: "", fs: C.fs, unit, channels: C.channels, groups: C.groups, range: [S[0].t0, 0],
+        marks: [{ t: 0, label: "onset" }], series, bands }));
+      if (prev && !overlay) plot.appendChild(wv([{ ...prev, role: "before", name: prev.in }], prev.unit, [])); // the input on its own axis (another unit)
+      plot.appendChild(wv((overlay ? [{ ...prev, role: "before", name: prev.in }] : []).concat([{ ...cur, role: "after", name: cur.out }]), cur.unit, cur.bands || []));
     }
     refresh();
     if (v.caption) fig.appendChild(h("p", { class: "chart-caption" }, md(v.caption)));
@@ -2284,6 +2290,7 @@
     const panel = h("div", { class: "elem-panel", id: "elem-panel", role: "tabpanel", "aria-labelledby": `elem-tab-${cur}`, "data-elem": cur });
     panel.appendChild(tn("p", { class: "legend small el-legend" }, T("el_legend"))); // inside the panel: the tabs stay on the first screen
     add(panel, ELEM_BUILD[cur]());
+    if ({ datos: 1, preprocesado: 1, representaciones: 1 }[cur]) add(panel, stSection("ds006890", { datos: 0, preprocesado: 1, representaciones: 5 }[cur], `ds006890_${cur}`)); // CHG-0041
     const md0 = mediaFor(`elem:${cur}`);
     if (md0.length) panel.appendChild(add(h("div", { class: "visuals elem-media" }), md0.map(mediaBlock)));
     const rd = refsDrawer(XREFS[`elem:${cur}`], `elem:${cur}`);
@@ -2984,6 +2991,7 @@
       sec.appendChild(rvSection(T("acc_glob_t"), "acc_glob", accGlobal()));
       sec.appendChild(rvSection(T("ds_cmp_t"), "ds_cmp", [tn("p", {}, T("ds_cmp_lead")), ...dsSideBySide()]));
       sec.appendChild(rvSection(T("acc_flt_t"), "acc_flt", [...accFilter(), bcCard("cmp")]));
+      if (FD) sec.appendChild(rvSection(T("fd_cmp_t"), "fd_cmp", [fdCmpCard()])); // CHG-0041
     }
     const head = [T("h_rep"), T("m_status"), T("m_runs"), T("m_dims"), T("m_accept_all"), T("m_vs_p01"), T("m_half"), T("m_dev"), T("m_nconv"), T("m_auroc"), T("m_minutes")];
     const F = CAMP() ? REP.campaign.findings : null;
@@ -3320,7 +3328,7 @@
     if (hb) hb.remove();
     withHelp(wrap, "ds_selector");
     badge.hidden = !altDs();
-    badge.textContent = bciDs() ? T("ds_bci3_badge") : synthDs() ? T("ds_synth_badge") : "";
+    badge.textContent = fordDs() ? T("ds_ford_badge") : bciDs() ? T("ds_bci3_badge") : synthDs() ? T("ds_synth_badge") : "";
     badge.dataset.ds = state.ds || "";
   }
   const dsSummary = (id) => { // one line of the profile: what the interface may assume about the dataset
@@ -3494,6 +3502,7 @@
         tn("span", {}, T("sy_decoy_lead", numL(100 * P.decoy_agree, 1), expL(P.decoy_after_max), numL(P.level_sd_car, 1), expL(P.level_after_max), numL(P.replica_max_diff, 1), intL(P.n_trials)))),
       syStageGrid(), syClassLegend(state.sc === "null" ? { left_button: T("sy_cl_null_left"), right_button: T("sy_cl_null_right") } : null),
       tn("p", { class: "legend small" }, T(`sy_grid_legend_${state.sc}`))]));
+    add(sec, stSection("synth", 1)); // CHG-0041
     sec.appendChild(rvSection(T("sy_diff_t"), "sy_diff", [tTable([T("sy_h_ch"), T("sy_h_arr"), T("sy_stage_trials"), T("sy_stage_reference"), T("sy_stage_baseline"), T("sy_stage_crop"), T("sy_h_z")],
       P.class_diff.map((r, i) => ({ attrs: { "data-ch": r.channel, class: i < 6 ? "sy-sig" : null }, cells: [r.channel, r.group === "Left_Sheet" ? T("sy_arr_left") : T("sy_arr_right"), sgnL(r.raw), sgnL(r.car), sgnL(r.baseline), sgnL(r.crop), sgnL(r.z, 3)] })), "sy-diff"),
     tn("p", { class: "legend small" }, T("sy_diff_legend", numL(P.z_sd[0], 2), numL(P.z_sd[1], 2)))]));
@@ -3603,6 +3612,7 @@
     sec.dataset.page = state.sb;
     sec.dataset.ds = state.ds;
     if (bciDs()) { delete sec.dataset.case; renderBcView(sec); return; } // CHG-0033
+    if (fordDs()) { delete sec.dataset.case; renderFdView(sec); return; } // CHG-0041
     sec.dataset.case = state.sc;
     sec.appendChild(syHead());
     if (state.sb !== "home" && state.sb !== "cmp") sec.appendChild(add(h("div", { class: "sec-head sy-block-head" }), tn("h2", {}, `${SY_BLOCKS.indexOf(state.sb) + 1} · ${trString(blockOf[state.sb].title)}`), helpBtn(`sy_b_${state.sb}`)));
@@ -3615,8 +3625,8 @@
   // checks against the run's log, the audit and F5.23's text.
   const BC = D.bci3 || null;
   const bciDs = () => !!DS && !!BC && state.ds === "bci3";
-  const altDs = () => synthDs() || bciDs(); // a dataset with its own pages (not ds006890's pipeline)
-  const dsK = (k) => `${bciDs() ? "bc" : "sy"}_${k}`;
+  const altDs = () => synthDs() || bciDs() || fordDs(); // a dataset with its own pages (not ds006890's pipeline)
+  const dsK = (k) => `${bciDs() ? "bc" : fordDs() ? "fd" : "sy"}_${k}`;
   const BC_VAR = ["car", "nocar", "graz"];
   const BC_SER = { car: "bc-s1", nocar: "bc-s2", graz: "bc-s3" };
   const ci100 = (ci) => `${numL(100 * ci[0], 0)}–${numL(100 * ci[1], 0)} %`;
@@ -3778,6 +3788,7 @@
       chartFigure(T("bc_split_chart"), "bc_split", (w) => bcSplitChart(w), [bcClsLegend()]),
       tn("p", {}, T("bc_shift_read", V.car.predicted[0], V.car.predicted[1], V.nocar.predicted[1], V.nocar.correct, V.graz.predicted[1])),
       add(h("div", { class: "prelim", role: "note" }), tn("strong", {}, T("bc_shift_note_t")), tn("p", {}, T("bc_shift_note")))]));
+    add(sec, stSection("bci3", 1)); // CHG-0041
   }
   function bcRepGrid() { // which representations ran here (P06) and which are pending (the representations of ds006890's battery)
     const ids = REP ? REP.order : dsProfile("bci3").available_representations;
@@ -3875,6 +3886,7 @@
     sec.appendChild(rvSection(T("acc_glob_t"), "acc_glob", accGlobal())); // CHG-0035
     sec.appendChild(rvSection(T("ds_cmp_t"), "ds_cmp", [tn("p", {}, T("ds_cmp_lead")), ...dsSideBySide()]));
     sec.appendChild(rvSection(T("acc_flt_t"), "acc_flt", accFilter()));
+    if (FD) sec.appendChild(rvSection(T("fd_cmp_t"), "fd_cmp", [fdCmpCard()])); // CHG-0041
     { const c = dsCard("cmp"); if (c) sec.appendChild(c); }
     if (REP && filterOn("ds006890")) sec.appendChild(add(h("div", { class: "elem-go" }), btn(esc(T("ds_go_pressing_cmp")), () => { state.ds = DS.default; openCmp(); }, "btn btn-small btn-accent", { "data-ds-go": "pressing-cmp" })));
   }
@@ -3984,16 +3996,18 @@
       const bci = own ? `${pctL(BB.seeds.reduce((a, s) => a + own[s].hits, 0) / (100 * BB.seeds.length))} · ${T("acc_seed", sd)} ${pctL(own[sd].hits / 100)}` : "—";
       const ini = id === "P06" ? pctL(BC.variants.car.accuracy) : "—";
       const syn = SY && id === "P01" ? `${pctL(SY.cases.signal.accept_all_mean)} · ${pctL(SY.cases.null.accept_all_mean)}` : "—";
+      const fmlp = (ds) => FD.panel[ds].find((x) => x.classifier === "mlp").accuracy, fst = (ds) => FD.panel[ds].find((x) => x.classifier === "stsf").accuracy;
+      const frd = FD && id === "P01" ? `${pctL(fmlp("FordA"))} · ${pctL(fmlp("FordB"))} (STSF ${pctL(fst("FordA"))} · ${pctL(fst("FordB"))})` : "—";
       const tr = add(h("tr", { "data-rep": id, class: `acc-row${id === bbRep() ? " current" : ""}`, tabindex: "0", role: "button", "aria-pressed": String(id === bbRep()) }),
         add(h("td"), REP && REP.items[id] ? tn("span", { class: "rep-chip", style: `--c:${repColor(id)}` }, id) : tn("span", {}, id), tn("span", { class: "cmp-name" }, REP && REP.items[id] ? ` ${repName(id)}` : "")),
-        tn("td", { "data-b": "pressing" }, press), tn("td", { "data-b": "bci3" }, bci), tn("td", { "data-b": "initial" }, ini), tn("td", { "data-b": "synth" }, syn));
+        tn("td", { "data-b": "pressing" }, press), tn("td", { "data-b": "bci3" }, bci), tn("td", { "data-b": "initial" }, ini), tn("td", { "data-b": "synth" }, syn), FD ? tn("td", { "data-b": "ford" }, frd) : null);
       const pick = () => { state.rep = id; render(); };
       tr.addEventListener("click", pick);
       tr.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pick(); } });
       return tr;
     });
     const head = [T("h_rep"), T("acc_g_pressing", REP && REP.campaign ? intL(REP.campaign.trials) : "—"), T("acc_g_bci3", BC.design.test), T("acc_g_initial", BC.design.test),
-      SY ? T("acc_g_synth", intL(SY.cases.signal.per_seed["47"].n)) : "—"];
+      SY ? T("acc_g_synth", intL(SY.cases.signal.per_seed["47"].n)) : "—", ...(FD ? [T("acc_g_ford", intL(SG ? SG.ford.FordA.set.n : 1320), intL(SG ? SG.ford.FordB.set.n : 810))] : [])];
     return [tn("p", {}, T("acc_glob_lead")), BB ? bbChips("glob") : null,
       add(h("div", { class: "table-wrap acc-glob", translate: "no" }), add(h("table"), add(h("thead"), add(h("tr"), head.map((x) => tn("th", {}, x)))), add(h("tbody"), rows))),
       tn("p", { class: "legend small" }, T("acc_glob_legend", sd))].filter(Boolean);
@@ -4054,6 +4068,228 @@
     add(h("div", { class: "acc-tbl-head" }), tn("strong", {}, T("acc_tbl_t", rep, T(`acc_inp_${inp}`))), seg("acc-bench", benches, accIns.bench, (k) => { accIns.bench = k; }, "acc_b_")),
     tn("p", { class: "small acc-note", "data-bench": accIns.bench }, T(`acc_note_${accIns.bench}`, tbl && tbl.n != null ? intL(tbl.n) : "—")),
     tbl ? accTransTable(tbl) : tn("p", { class: "legend" }, "—")].filter(Boolean);
+  }
+  // ------------------------------------------------------------------ CHG-0041: the stage-by-stage inspector (DEC-0107) and FordA / FordB (RUN-0040)
+  // Every number comes from D.stages (stages.py: recomputed from the local arrays and checked stage against stage) and D.ford
+  // (ford.py: RUN-0040's pinned tables checked against F5.39). Single trials only where the records allow them; Ford has statistics only.
+  const SG = D.stages || null;
+  const FD = D.ford || null;
+  const fordDs = () => !!DS && !!FD && state.ds === "ford";
+  const stIns = { ford_sub: "FordA" };
+  const ST_ROWS = ["shape", "neg_pct", "zero_abs_pct", "zero_rel_pct", "mean", "median", "sd", "iqr", "min", "max", "l2"];
+  const stNum = (v) => (v == null ? "—" : Math.abs(v) !== 0 && (Math.abs(v) < 1e-3 || Math.abs(v) >= 1e5) ? expL(v, 2) : numL(v, Math.abs(v) >= 100 ? 1 : Math.abs(v) >= 1 ? 3 : 4));
+  const stCell = (st, k) => (k === "shape" ? `(${st.stats.shape.map((x, i) => (i === 0 ? "N" : intL(x))).join(", ")})` : k.endsWith("_pct") ? `${numL(st.stats[k], 2)} %` : stNum(st.stats[k]));
+  function stChainOf(ds) { // the dataset's stages, with the chosen representation's two stages where it has them
+    if (ds === "ford") { const sub = stIns.ford_sub; return { C: SG.ford[sub], stages: SG.ford[sub].stages, rep: "P01", reps: [], sub }; }
+    const C = SG[ds], reps = Object.keys(C.reps || {});
+    const rep = reps.length ? (reps.includes(state.rep) ? state.rep : C.rep_default) : null;
+    return { C, stages: rep ? [...C.stages, ...C.reps[rep]] : C.stages.slice(), rep, reps };
+  }
+  const stLabel = (st, rep) => (st.id === "rep" ? T("st_rep", rep || "P01") : T(`st_${st.id}`));
+  function stWave(series, opt, W) { // lines over time (ms) or over the feature index, each series with its own start and step; y from the data
+    const Wd = Math.max(220, Math.min(W, 460)), H = 150, pad = { l: 46, r: 8, t: 16, b: 26 };
+    const xs = (x, i) => (x.t0 || 0) + i * x.dx;
+    const x0 = Math.min(...series.map((x) => xs(x, 0))), x1 = Math.max(...series.map((x) => xs(x, x.v.length - 1)));
+    const all = series.flatMap((x) => [...x.v, ...(x.band ? [...x.band.q25, ...x.band.q75] : [])]).filter(Number.isFinite);
+    let lo = Math.min(...all), hi = Math.max(...all);
+    if (lo === hi) { lo -= 1; hi += 1; }
+    const X = scale(x0, x1, pad.l, Wd - pad.r), Y = scale(lo, hi, H - pad.b, pad.t);
+    const svg = s("svg", { width: Wd, height: H, viewBox: `0 0 ${Wd} ${H}`, class: "svg-chart st-wave", role: "img", "aria-label": opt.label || "" });
+    (opt.shade || []).forEach((r) => { // a marked time span (the discarded samples, the baseline window)
+      svg.appendChild(s("rect", { x: X(r.x0), y: pad.t, width: Math.max(1, X(r.x1) - X(r.x0)), height: H - pad.b - pad.t, class: `st-shade ${r.cls}`, "data-shade": r.cls }));
+      svg.appendChild(s("text", { x: X(r.x0) + 3, y: pad.t + 10, class: "tick st-shade-t" }, r.label));
+    });
+    ticks(lo, hi, 4).forEach((v) => { svg.appendChild(s("line", { x1: pad.l, x2: Wd - pad.r, y1: Y(v), y2: Y(v), class: v === 0 ? "chance" : "grid" })); svg.appendChild(s("text", { x: pad.l - 4, y: Y(v) + 4, class: "tick", "text-anchor": "end" }, fmt(v, 3))); });
+    [x0, x1].forEach((v, k) => svg.appendChild(s("text", { x: X(v), y: H - pad.b + 14, class: "tick", "text-anchor": k ? "end" : "start" }, opt.time ? `${Math.round(v)} ms` : `${Math.round(v)}`)));
+    series.forEach((x) => { if (x.band) svg.appendChild(s("path", { d: `M${x.band.q75.map((v, i) => `${X(xs(x, i)).toFixed(1)},${Y(v).toFixed(1)}`).join(" L")} L${x.band.q25.map((v, i) => `${X(xs(x, i)).toFixed(1)},${Y(v).toFixed(1)}`).reverse().join(" L")} Z`, class: `st-band ${x.cls}` })); });
+    series.forEach((x) => svg.appendChild(s("path", { d: x.v.map((v, i) => `${i ? "L" : "M"}${X(xs(x, i)).toFixed(1)},${Y(v).toFixed(1)}`).join(" "), class: `st-line ${x.cls}`, "data-series": x.key })));
+    svg.appendChild(s("text", { x: 4, y: 11, class: "axis-title" }, opt.unit || ""));
+    return svg;
+  }
+  function stHeat(st, trial, chans, W) { // drawHeat's map: rows = channels (or the feature vector), columns = time (or features)
+    const H = st.samples[trial].heat, rows = H.values.length, cols = H.values[0].length, flat = H.values.flat();
+    const abs = flat.map(Math.abs).sort((a, b) => a - b), lim = abs[Math.floor(0.98 * (abs.length - 1))] || 1;
+    const time = st.t0_ms != null;
+    return drawHeat({ rows, cols, values: flat, lim, unit: st.unit === "µV" || st.unit === "z" ? st.unit : "", row_labels: rows === chans.length ? chans : rows === 1 ? ["·"] : chans.slice(0, rows),
+      x0: time ? st.t0_ms : null, dx: time ? st.dt_ms * H.stride : null, col_title: T(time ? "st_heat_time" : "st_heat_feat"), row_title: T(rows === 1 ? "st_heat_vector" : "st_heat_channels") }, W);
+  }
+  // Each stage's signal is named by its number in the chain and by its role: the input of the operation (grey) or its result (blue).
+  const stSig = (x, chain) => (x.id === "rep" ? T("st_sig_rep", chain.rep || "P01") : T(`st_sig_${x.id}`));
+  const stNsamp = (x) => x.stats.shape[x.stats.shape.length - 1];
+  const stMs = (v) => String(Math.round(v)).replace("-", "−");
+  function stLegOut(chain, st) { // the stage's signal as the result of its operation
+    const n = chain.stages.indexOf(st) + 1, sg = stSig(st, chain);
+    if (st.id === "raw") return T("st_out_raw", n, sg, st.unit);
+    if (st.id === "crop") return T("st_out_crop", n, sg, stMs(st.t0_ms), stMs(st.t0_ms + stNsamp(st) * st.dt_ms), intL(stNsamp(st)));
+    if (st.id === "zscore" || st.id === "std") return T(`st_out_${st.id}`, n, sg, T(`st_fit_${chain.C.fit || "train"}`));
+    if (st.id === "rep") return T("st_out_rep", n, sg, intL(stNsamp(st)));
+    return T(`st_out_${st.id}`, n, sg);
+  }
+  function stLegIn(chain, prev, st) { // the previous stage's signal as this operation's input
+    const n = chain.stages.indexOf(prev) + 1, sg = stSig(prev, chain);
+    if (st.id === "crop") return T("st_in_crop", n, sg, intL(stNsamp(prev)));
+    if (st.id === "zscore") return T("st_in_zscore", n, sg, prev.unit);
+    return T(`st_in_${st.id}`, n, sg);
+  }
+  function stOps(I, chain, st) { // what the operation subtracted (stages.py: checked equal to input − result)
+    const C = chain.C, prof = I.view === "profile", O = C.ops ? C.ops[prof ? "set" : I.trial] : null;
+    if (!O) return null;
+    const scope = prof ? T("st_ops_set", intL(C.set.n)) : T("st_ops_trial", C.samples[I.trial].id);
+    const uv = (v) => `${numL(v, 3)} µV`;
+    if (st.id === "car") return tn("p", { class: "st-ops", "data-op": "car" }, T("st_ops_car", scope, O.car_ref.map(([g, n, v]) => `${g === "*" ? T("st_car_all", intL(n)) : g} = ${uv(v)}`).join(" · ")));
+    if (st.id === "baseline" && O.base_off) {
+      const vals = O.base_off.map((x) => x[1]);
+      return tn("p", { class: "st-ops", "data-op": "baseline" }, T("st_ops_base", stMs(C.baseline_ms[0]), stMs(C.baseline_ms[1]), scope,
+        O.base_off.filter(([c]) => C.channels.includes(c)).map(([c, v]) => `${c} = ${uv(v)}`).join(" · "), intL(vals.length), uv(Math.min(...vals)), uv(Math.max(...vals))));
+    }
+    return null;
+  }
+  function stPanel(I, chain, st, prev) { // the operation: input (grey) and result (blue) on one axis where they share it; else side by side
+    const C = chain.C, prof = I.view === "profile", kids = [];
+    const outL = stLegOut(chain, st), inL = prev ? stLegIn(chain, prev, st) : null;
+    const fig = (title, nodes, extra) => add(h("figure", { class: "chart st-col", ...(extra || {}) }), tn("figcaption", { class: "chart-title", ...(extra && extra.translate ? { translate: "no" } : {}) }, title), ...nodes);
+    const ser = (s0, k, cls, key) => { // one channel (or the feature vector) of a stage: the trial's wave or the profile's mean and IQR
+      const t0 = s0.t0_ms != null ? s0.t0_ms : 0, dt = s0.t0_ms != null ? s0.dt_ms : 1;
+      if (prof) { const P = s0.profile.series[k]; return { key, v: P.mean, band: { q25: P.q25, q75: P.q75 }, t0, dx: dt * s0.profile.stride, cls }; }
+      const S = s0.samples[I.trial]; return { key, v: S.wave[k], t0, dx: dt * S.wave_stride, cls };
+    };
+    const heat = (s0) => { const hh = h("div", { class: "chart-host st-heat-host" }); mount(hh, (w) => stHeat(s0, I.trial, C.all_channels, w)); return hh; };
+    const over = !!prev && st.t0_ms != null && prev.t0_ms != null && prev.unit === st.unit;
+    if (over) {
+      const shade = st.id === "crop" ? [{ x0: prev.t0_ms, x1: st.t0_ms, cls: "drop", label: T("st_discarded", intL(stNsamp(prev) - stNsamp(st))) }]
+        : st.id === "baseline" && C.baseline_ms ? [{ x0: C.baseline_ms[0], x1: C.baseline_ms[1], cls: "win", label: T("st_win_base") }] : [];
+      C.channels.forEach((ch, k) => { const host = h("div", { class: "chart-host" });
+        mount(host, (w) => stWave([ser(prev, k, "st-in", "in"), ser(st, k, "st-out", "out")], { time: true, unit: st.unit, shade, label: `${ch}: ${inL} → ${outL}` }, w));
+        kids.push(fig(ch, [host], { class: "chart st-col st-over", "data-ch": ch, translate: "no" })); });
+      if (!prof) kids.push(fig(inL, [heat(prev)]), fig(outL, [heat(st)]));
+    } else {
+      const one = (s0) => { // every shown channel in its colour (or the feature vector), and the trial's map
+        const host = h("div", { class: "chart-host" }), n = s0.t0_ms != null ? C.channels.length : 1;
+        mount(host, (w) => stWave(Array.from({ length: n }, (_, k) => ser(s0, k, `st-c${k}`, `c${k}`)), { time: s0.t0_ms != null, unit: s0.unit, label: prof ? T("st_view_profile") : C.samples[I.trial].id }, w));
+        return prof ? [host] : [host, heat(s0)];
+      };
+      if (prev) kids.push(fig(inL, one(prev)));
+      kids.push(fig(outL, one(st)));
+    }
+    const lg = (cls, text) => add(h("span", { class: "lg" }), h("span", { class: `lg-key ${cls}` }), tn("span", {}, text));
+    const legend = over
+      ? add(h("div", { class: "legend-row st-legend" }), lg("line st-in", inL), lg("line st-out", outL), st.id === "crop" ? lg("st-shade-k drop", T("st_discarded", intL(stNsamp(prev) - stNsamp(st)))) : null,
+        prof ? tn("span", { class: "small" }, T("st_band_iqr", intL(C.set.n))) : null)
+      : add(h("div", { class: "legend-row st-legend" }), (st.t0_ms != null ? C.channels : [T("st_feat_vector")]).map((c, k) => add(h("span", { class: "lg" }), h("span", { class: `lg-key line st-c${k}` }), tn("span", { translate: "no" }, c))),
+        prof ? tn("span", { class: "small" }, T("st_band_iqr", intL(C.set.n))) : null);
+    return [add(h("div", { class: "st-cols" }), kids), stOps(I, chain, st), legend,
+      st.id === "zscore" && prev ? tn("p", { class: "legend small st-zexpl" }, T("st_z_expl", T(`st_fit_${C.fit || "train"}`))) : null].filter(Boolean);
+  }
+  function stTable(chain, sel) { // one column per stage: the forensic statistics
+    const head = [T("st_h_metric"), ...chain.stages.map((st, i) => `${i + 1}. ${stLabel(st, chain.rep)}` + (i === sel ? " ◂" : ""))]; // the chain's and the charts' numbers
+    const rows = ST_ROWS.map((k) => ({ attrs: { "data-k": k }, cells: [T(`st_k_${k}`, numL(SG.eps.rel, 2)), ...chain.stages.map((st) => (st.applicable ? stCell(st, k) : add(h("span", {}), dsSt("na"))))] }));
+    return tTable(head, rows, "st-table");
+  }
+  function stNote(chain, sel) { // the automatic reading: the first applicable stage against the chosen one (or the last)
+    const ap = chain.stages.map((st, i) => [st, i]).filter(([st]) => st.applicable);
+    const [a] = ap[0], [b] = sel > ap[0][1] && chain.stages[sel].applicable ? [chain.stages[sel], sel] : ap[ap.length - 1];
+    const A = a.stats, B = b.stats;
+    return add(h("div", { class: "prelim st-note", role: "note" }), tn("p", {}, T("st_note", stLabel(a, chain.rep), stLabel(b, chain.rep), stNum(A.mean), stNum(B.mean), numL(A.neg_pct, 1), numL(B.neg_pct, 1),
+      stNum(A.sd), stNum(B.sd), numL(A.zero_rel_pct, 1), numL(B.zero_rel_pct, 1), a.unit === "µV" ? " µV" : "", b.unit === "µV" ? " µV" : "")));
+  }
+  function stInspector(ds, def = 0, key = ds) { // the inspector of one dataset; def: the stage it opens on; key: its place (each keeps its own stage)
+    if (!SG || !SG[ds]) return null;
+    const I = (stIns[key] = stIns[key] || { stage: null, view: null, trial: "A" });
+    const chain = stChainOf(ds), C = chain.C;
+    const hasSamples = chain.stages.some((st) => st.samples), hasProfile = chain.stages.some((st) => st.profile);
+    if (I.stage == null || I.stage >= chain.stages.length) I.stage = Math.min(def, chain.stages.length - 1);
+    if (!I.view) I.view = hasProfile ? "profile" : "sample";
+    const st = chain.stages[I.stage];
+    let prev = null;
+    for (let k = I.stage - 1; k >= 0; k--) if (chain.stages[k].applicable) { prev = chain.stages[k]; break; }
+    const seg = (cls, list, cur, set) => add(h("div", { class: `chips ${cls}`, role: "radiogroup" }), list.map(([k, label, extra]) =>
+      btn(esc(label), () => { set(k); render(); }, "chip", { role: "radio", "data-k": k, "aria-checked": String(cur === k), ...(extra || {}) })));
+    const kids = [tn("p", {}, T(`st_lead_${ds}`, intL(C.set.n)))];
+    const ctl = h("div", { class: "st-ctl" });
+    if (ds === "ford") ctl.appendChild(seg("st-sub", FD.datasets.map((x) => [x, x]), stIns.ford_sub, (k) => { stIns.ford_sub = k; }));
+    if (chain.reps.length) ctl.appendChild(seg("st-rep", chain.reps.map((r) => [r, r]), chain.rep, (k) => { state.rep = k; }));
+    if (hasSamples || hasProfile) ctl.appendChild(seg("st-view", [...(hasProfile ? [["profile", T("st_view_profile")]] : []), ...(hasSamples ? ["A", "B"].map((k) => [`s${k}`, T(`st_view_${C.samples[k].side}`, C.samples[k].id)]) : [])],
+      I.view === "profile" ? "profile" : `s${I.trial}`, (k) => { if (k === "profile") I.view = "profile"; else { I.view = "sample"; I.trial = k.slice(1); } }));
+    kids.push(ctl);
+    kids.push(add(h("div", { class: "st-chain", role: "radiogroup", "aria-label": T("st_chain_label") }), chain.stages.map((x, i) => [
+      i ? tn("span", { class: "st-arrow", "aria-hidden": "true" }, "→") : null,
+      btn("", () => { I.stage = i; render(); }, `chip st-stage${x.applicable ? "" : " na"}`, { role: "radio", "data-stage": x.id, "aria-checked": String(i === I.stage) })]).flat().filter(Boolean)));
+    $$(".st-stage", kids[kids.length - 1]).forEach((b, i) => { const x = chain.stages[i]; add(b, tn("span", {}, `${i + 1}. ${stLabel(x, chain.rep)}`), x.applicable ? null : dsSt("na")); });
+    if (!st.applicable) kids.push(add(h("div", { class: "bc-na st-na" }), dsSt("na"), tn("span", {}, T(`st_na_${st.reason}`))));
+    else if (st.samples || st.profile) kids.push(...stPanel(I, chain, st, prev && (prev.samples || prev.profile) ? prev : null));
+    else kids.push(tn("p", { class: "legend st-statsonly" }, T("st_stats_only")));
+    kids.push(stTable(chain, I.stage), stNote(chain, I.stage), tn("p", { class: "legend small" }, T(`st_legend_${ds}`, numL(SG.eps.rel, 2))));
+    return add(h("div", { class: "st-insp", "data-ds": ds, "data-stage": st.id }), kids);
+  }
+  const stSection = (ds, def, key) => { const x = stInspector(ds, def, key); return x ? rvSection(T("st_t"), "st", [x]) : null; };
+  // ---- FordA / FordB pages
+  const fdHead = () => add(h("div", { class: "sy-head fd-head" }),
+    add(h("div", { class: "sec-head" }), tn("h2", {}, T("fd_title")), helpBtn("fd")),
+    add(h("div", { class: "prelim fd-badge", role: "note" }), tn("strong", {}, T("ds_ford_badge")), tn("p", {}, T("fd_badge_body", FD.record, FD.report))));
+  const fdName = (c) => ({ stsf: "STSF", mlp: "MLP", svm_rbf_platt: "RBF SVM", hist_gradient_boosting: "HistGB", random_forest: "RF", knn_k20: "kNN", logistic_regression: "LR", lda_shrinkage: "LDA", linear_svm_platt: "linear SVM", gaussian_nb: "Gaussian NB" })[c] || c;
+  function fdHome(sec) {
+    const P = FD.panel, st = (ds) => P[ds].find((x) => x.classifier === "stsf"), best = (ds) => P[ds].find((x) => x.classifier !== "stsf");
+    const tile = (lab, val, sub, k) => add(h("div", { class: "stat", translate: "no", "data-k": k }), tn("b", {}, val), tn("span", {}, lab), tn("span", { class: "small" }, sub));
+    add(sec, add(h("article", { class: "elem-card fd-card", "data-fd": "card" }), add(h("div", { class: "sec-head" }), tn("h3", {}, T("bc_card_t")), helpBtn("fd_card")), kvTable([
+      [T("bc_f_origin"), T("fd_f_origin")], [T("fd_f_series"), T("fd_f_series_v", 500)],
+      [T("fd_f_split"), T("fd_f_split_v", intL(FD.n_train.FordA), intL(FD.n_train.FordB), intL(SG ? SG.ford.FordA.set.n : 1320), intL(SG ? SG.ford.FordB.set.n : 810))],
+      [T("bc_f_coding"), T("fd_f_coding")], [T("fd_f_pre"), T("fd_f_pre_v")], [T("fd_f_licence"), T("fd_f_licence_v")]])),
+    rvSection(T("fd_sum_t"), "fd_sum", [add(h("div", { class: "stats" }), ...FD.datasets.map((ds) => tile(T("fd_tile_stsf", ds), numL(st(ds).accuracy, 3), T("fd_tile_best", fdName(best(ds).classifier), numL(best(ds).accuracy, 3)), ds))),
+      tn("p", { class: "legend small" }, T("fd_sum_legend"))]));
+    sec.appendChild(add(h("div", { class: "elem-go sy-go" }), SY_BLOCKS.map((b, i) => btn(esc(`${i + 1} · ${trString(blockOf[b].title)}`), () => syGo(b), "btn btn-small btn-accent", { "data-sy-go": b })),
+      btn(esc(T("fd_nav_cmp")), () => syGo("cmp"), "btn btn-small btn-accent", { "data-sy-go": "cmp" })));
+  }
+  function fdLoad(sec) { add(sec, stSection("ford", 0, "ford_load")); }
+  function fdPre(sec) { add(sec, stSection("ford", 3, "ford_pre")); sec.appendChild(add(h("div", { class: "prelim", role: "note" }), tn("strong", {}, T("fd_line_t")), tn("p", {}, T("fd_line", FD.n_runs_rule, expL(FD.log_variance_sd.FordA, 1), expL(FD.log_variance_sd.FordB, 1))))); }
+  function fdTrain(sec) {
+    const rows = FD.panel.FordA.map((a) => { const b = FD.panel.FordB.find((x) => x.classifier === a.classifier);
+      return { attrs: { "data-clf": a.classifier, class: a.classifier === "stsf" ? "current" : null }, cells: [fdName(a.classifier), numL(a.accuracy, 4), numL(a.balanced_accuracy, 4), T(`fd_v_${a.verdict}`), numL(b.accuracy, 4), numL(b.balanced_accuracy, 4), T(`fd_v_${b.verdict}`)] }; });
+    sec.appendChild(rvSection(T("fd_panel_t"), "fd_panel", [tn("p", {}, T("fd_panel_lead", intL(FD.n_train.FordA), intL(FD.n_train.FordB))),
+      tTable([T("h_model"), "FordA · Acc", "FordA · BAcc", T("fd_h_verdict"), "FordB · Acc", "FordB · BAcc", T("fd_h_verdict")], rows, "fd-panel")]));
+    const dag = (ds, c) => FD.discrepancies.find((d) => d.dataset === ds && d.pair === `STSF~${fdName(c)}`);
+    const cell = (ds, c) => { const v = FD.pairs[ds][c], d = dag(ds, c); return `${sgnL(v, 2)}${d ? " †" : ""}`; };
+    sec.appendChild(rvSection(T("fd_pairs_t"), "fd_pairs", [tn("p", {}, T("fd_pairs_lead", numL(FD.pairs_summary.FordA_abs_max, 2), numL(FD.pairs_summary.FordB_range[0], 2), numL(FD.pairs_summary.FordB_range[1], 2))),
+      tTable([T("fd_h_pair"), "FordA", "FordB"], Object.keys(FD.pairs.FordA).map((c) => ({ attrs: { "data-pair": c }, cells: [`STSF ~ ${fdName(c)}`, cell("FordA", c), cell("FordB", c)] })), "fd-pairs"),
+      add(h("div", { class: "legend small fd-disc" }), FD.discrepancies.map((d) => tn("p", { "data-disc": `${d.dataset}-${d.pair}` }, T("fd_disc", d.dataset, d.pair, d.report, numL(d.artefact, 4)))))]));
+  }
+  function fdEval(sec) {
+    const rows = FD.datasets.flatMap((ds) => FD.masks[ds].filter((r) => r.consensus === "current").map((r) => ({ attrs: { "data-ds": ds, "data-inp": r.input, "data-clf": r.classifier },
+      cells: [ds, T(`acc_inp_${r.input}`), fdName(r.classifier), `${numL(r.before, 2)} %`, `${numL(r.after, 2)} %`, `${numL(r.before, 2)} % → ${numL(r.after, 2)} %`, `${sgnL(r.delta, 2)} pp`, `${numL(r.rejected_pct, 1)} %`, `${r.errors_rejected} / ${r.errors}`] })));
+    sec.appendChild(rvSection(T("fd_masks_t"), "fd_masks", [tn("p", {}, T("fd_masks_lead")),
+      tTable([T("fd_h_ds"), T("fd_h_input"), T("fd_h_final"), T("acc_h_base"), T("acc_h_after"), T("acc_h_trans"), "ΔAcc", T("lb_pareto_x"), T("fd_h_err")], rows, "fd-masks"),
+      tn("p", { class: "legend small" }, T("fd_masks_legend"))]));
+  }
+  function fdRes(sec) {
+    const cons = (c, f) => T(`fd_cons_${c}`, fdName(f));
+    const rows = FD.datasets.flatMap((ds) => ["representation", "summaries"].flatMap((inp) => FD.consensus[ds][inp].map((r) => ({ attrs: { "data-ds": ds, "data-inp": inp, "data-cons": r.consensus, "data-clf": r.classifier,
+      class: ds === "FordB" && inp === "summaries" && r.consensus !== "current" ? "current" : null },
+      cells: [ds, T(`acc_inp_${inp}`), cons(r.consensus, r.classifier), ...r.values.map((v) => `${sgnL(v.delta, 2)} (${sgnL(v.random, 2)})`)] }))));
+    const fb = FD.consensus.FordB.summaries, cur = fb.find((r) => r.consensus === "current" && r.classifier === "mlp").values[1].delta, alt = fb.find((r) => r.consensus === "stsf_tree_ensembles").values[1].delta;
+    sec.appendChild(rvSection(T("fd_cons_t"), "fd_cons", [tn("p", {}, T("fd_cons_lead", sgnL(cur, 2), sgnL(alt, 2))),
+      tTable([T("fd_h_ds"), T("fd_h_input"), T("fd_h_cons"), ...FD.levels.map((l) => `${l} %`)], rows, "fd-cons"), tn("p", { class: "legend small" }, T("fd_cons_legend"))]));
+    sec.appendChild(add(h("div", { class: "prelim", role: "note" }), tn("strong", {}, T("fd_line_t")), tn("p", {}, T("fd_line", FD.n_runs_rule, expL(FD.log_variance_sd.FordA, 1), expL(FD.log_variance_sd.FordB, 1)))));
+    sec.appendChild(add(h("div", { class: "prelim fd-open", role: "note" }), tn("strong", {}, T("fd_open_t")), tn("p", {}, T("fd_open"))));
+  }
+  function fdCmpCard() { // FordA / FordB in the comparison: their own metadata next to Pressing's and BCI III's
+    if (!FD) return null;
+    const st = (ds) => FD.panel[ds].find((x) => x.classifier === "stsf"), mlp = (ds) => FD.panel[ds].find((x) => x.classifier === "mlp");
+    const rows = [["chan", T("fd_x_chan"), "1"], ["len", T("fd_x_len"), T("fd_f_series_v", 500)], ["n", T("fd_x_n"), T("fd_x_n_v", intL(FD.n_train.FordA), intL(FD.n_train.FordB), intL(SG ? SG.ford.FordA.set.n : 1320), intL(SG ? SG.ford.FordB.set.n : 810))],
+      ["car", T("fd_x_car"), add(h("span", { class: "ds-x-cell" }), dsSt("na"), tn("span", {}, T("fd_x_car_v")))], ["base", T("ds_x_base_t"), add(h("span", { class: "ds-x-cell" }), dsSt("na"), tn("span", {}, T("fd_x_base_v")))],
+      ["clf", T("ds_x_clf"), T("fd_x_clf_v")], ["acc", T("fd_x_acc"), T("fd_x_acc_v", numL(mlp("FordA").accuracy, 3), numL(st("FordA").accuracy, 3), numL(mlp("FordB").accuracy, 3), numL(st("FordB").accuracy, 3))],
+      ["filter", T("ds_x_filter"), T("fd_x_filter_v")], ["lic", T("fd_f_licence"), T("fd_f_licence_v")]];
+    return add(h("div", { class: "fd-cmp", "data-fd": "cmp" }), tn("p", {}, T("fd_cmp_lead")),
+      tTable([T("ds_x_row"), T("ds_ford_short")], rows.map((r) => ({ attrs: { "data-x": r[0] }, cells: r.slice(1) })), "fd-side"),
+      add(h("div", { class: "elem-go" }), btn(esc(T("fd_card_go")), () => { setDs("ford"); }, "btn btn-small btn-accent", { "data-fd-go": "cmp" })));
+  }
+  function fdCmp(sec) {
+    sec.appendChild(rvSection(T("fd_cmp_t"), "fd_cmp", [fdCmpCard()]));
+    if (REP && filterOn("ds006890")) sec.appendChild(add(h("div", { class: "elem-go" }), btn(esc(T("ds_go_pressing_cmp")), () => { state.ds = DS.default; openCmp(); }, "btn btn-small btn-accent", { "data-ds-go": "pressing-cmp" })));
+  }
+  function renderFdView(sec) {
+    sec.appendChild(fdHead());
+    if (state.sb !== "home" && state.sb !== "cmp") sec.appendChild(add(h("div", { class: "sec-head sy-block-head" }), tn("h2", {}, `${SY_BLOCKS.indexOf(state.sb) + 1} · ${trString(blockOf[state.sb].title)}`), helpBtn(`fd_b_${state.sb}`)));
+    ({ home: fdHome, carga: fdLoad, pre: fdPre, train: fdTrain, eval: fdEval, res: fdRes, cmp: fdCmp })[state.sb](sec);
+    add(sec, syFoot());
   }
   // ------------------------------------------------------------------ the representation as the pipeline's global state (DEC-0085)
   // P01 shows RUN-0004, the full benchmark (9 models × 8 outer blocks × 3 seeds). Any other representation shows, inside
@@ -4359,7 +4595,8 @@
     // the study title of the Master Plan (CHG-0026); "Pipeline v2 · EXP-0002" and the run go to the secondary line
     $("#title").textContent = T("app_title");
     $("#title").title = T("nav_home_link");
-    $("#subtitle").textContent = bciDs() ? T("bc_subtitle", BC.record, BC.report, META.anonymous ? T("build_anon") : T("build_local"))
+    $("#subtitle").textContent = fordDs() ? T("fd_subtitle", FD.record, FD.report, META.anonymous ? T("build_anon") : T("build_local"))
+      : bciDs() ? T("bc_subtitle", BC.record, BC.report, META.anonymous ? T("build_anon") : T("build_local"))
       : synthDs() ? T("sy_subtitle", SY.record, SY.report, META.anonymous ? T("build_anon") : T("build_local"))
       : T("subtitle", META.run_id, META.anonymous ? T("build_anon") : T("build_local"), META.title);
     $("#subtitle").title = $("#subtitle").textContent; // one line in the compact header (CHG-0027); the full text on hover
@@ -5040,7 +5277,7 @@
     if (DS && BC) { // CHG-0033: Benchmark BCI III (RUN-0024, F5.23), the direct links and the dataset comparison
       overview(); flush();
       const pb = dsProfile("bci3"), v = $("#ds-view");
-      expect($$("#ds-select option").length === 3 && DS.order.join() === "ds006890,synth,bci3" && pb.n_sessions === 2 && pb.n_blocks === 1 && pb.has_filter_campaign === !!BB && pb.n_channels === 64 && pb.window_ms.join() === "0,3000" &&
+      expect($$("#ds-select option").length === DS.order.length && DS.order.slice(0, 3).join() === "ds006890,synth,bci3" && pb.n_sessions === 2 && pb.n_blocks === 1 && pb.has_filter_campaign === !!BB && pb.n_channels === 64 && pb.window_ms.join() === "0,3000" &&
         (!BB || (pb.available_representations.join() === "P01,P17,P06,P11,P12,P19" && pb.seeds.join() === "47,72,122")),
         "bci3: three datasets in the selector; BCI III's profile (2 sessions, 1 block, 64 channels, [0, 3000) ms; RUN-0025: six representations, three seeds, filter)");
       const card = $('#map [data-bc-card="home"]');
@@ -5130,7 +5367,7 @@
       if (BB) { // CHG-0035: the global table, the real-accuracy chart and its toggle, the transition table
         readHash(`#elem=comparar&lang=${LANG}`); render(); flush();
         const rv = $("#rep-view");
-        expect($$(".acc-glob tbody tr", rv).length === 6 && $$(".acc-glob td[data-b]", rv).length === 24 && $('.acc-glob tr[data-rep="P06"] td[data-b="initial"]', rv).textContent === pctL(BC.variants.car.accuracy) &&
+        expect($$(".acc-glob tbody tr", rv).length === 6 && $$(".acc-glob td[data-b]", rv).length === (FD ? 30 : 24) && $('.acc-glob tr[data-rep="P06"] td[data-b="initial"]', rv).textContent === pctL(BC.variants.car.accuracy) &&
           $('.acc-glob tr[data-rep="P01"] td[data-b="synth"]', rv).textContent.includes(pctL(SY.cases.signal.accept_all_mean)), "acc: the global table, 6 representations × 4 benchmarks, the initial test on P06 and Synth-E2E on P01");
         click($('.acc-glob tr[data-rep="P11"]', rv), "row P11"); flush();
         const rv2 = $("#rep-view"), bs = accSeries("bci3", "P11", "representation");
@@ -5148,6 +5385,86 @@
       }
       state.seed = 47;
       if (REP) state.rep = REP.order[0];
+      setDs("ds006890"); overview(); flush();
+    }
+    if (SG) { // CHG-0041: the stage-by-stage inspector of every dataset, and FordA / FordB (DEC-0107)
+      overview(); flush();
+      const pct2 = (v) => `${numL(v, 2)} %`;
+      openElem("preprocesado", false); flush();
+      let ins = $('.st-insp[data-ds="ds006890"]');
+      const P = stChainOf("ds006890");
+      expect(!!ins && ins.dataset.stage === "car" && $$(".st-table thead th", ins).length === P.stages.length + 1 && $$(".st-stage", ins).length === P.stages.length &&
+        $('.st-table tr[data-k="neg_pct"] td:nth-child(2)', ins).textContent === pct2(P.stages[0].stats.neg_pct) && $('.st-table tr[data-k="shape"] td:nth-child(5)', ins).textContent.includes("500"),
+        "inspector Pressing: the chain (raw → CAR → baseline → crop → z-score → representation → standardisation), the forensic table, % negatives of the raw stage, the crop's shape");
+      expect($$(".st-cols .st-col", ins).length === 2 && $$(".st-wave", ins).length === 2 && $$(".st-band", ins).length === 4 && !!$(".st-note", ins), "inspector Pressing: before / after, aggregated profiles with their IQR bands, the automatic note");
+      { // CHG-0041 follow-up: input (grey) and result (blue) named by number and role; what each operation subtracted; the crop's discarded span
+        const pc = P.C, nm = (i) => `${i + 1}. ${stLabel(P.stages[i], P.rep)}`;
+        expect($$(".st-over", ins).length === 2 && $$(".st-line.st-in", ins).length === 2 && $$(".st-line.st-out", ins).length === 2 &&
+          $(".st-legend", ins).textContent.includes(T("st_in_car", 1, T("st_sig_raw"))) && $(".st-legend", ins).textContent.includes(T("st_out_car", 2, T("st_sig_car"))) &&
+          pc.ops.set.car_ref.length >= 2 && pc.ops.set.car_ref.every(([g]) => $('.st-ops[data-op="car"]', ins).textContent.includes(g)) &&
+          $$(".st-table thead th", ins).slice(1).every((th, i) => th.textContent.startsWith(nm(i))),
+          "inspector Pressing CAR: «1. Señal cruda (antes de CAR)» in grey, «2. Señal tras CAR (resultante)» in blue, the spatial reference subtracted per group, the table's numbered stages");
+        click($('.st-stage[data-stage="baseline"]', ins), "stage baseline"); flush(); ins = $('.st-insp[data-ds="ds006890"]');
+        expect(!!$('.st-ops[data-op="baseline"]', ins) && pc.channels.every((c) => $('.st-ops[data-op="baseline"]', ins).textContent.includes(c)) && $$('[data-shade="win"]', ins).length === 2,
+          "inspector Pressing baseline: the mean subtracted per channel over −700..−500 ms, the window marked");
+        click($('.st-stage[data-stage="crop"]', ins), "stage crop"); flush(); ins = $('.st-insp[data-ds="ds006890"]');
+        expect($$('[data-shade="drop"]', ins).length === 2 && $(".st-legend", ins).textContent.includes(T("st_discarded", intL(200))) &&
+          $(".st-legend", ins).textContent.includes(T("st_in_crop", 3, T("st_sig_baseline"), intL(700))), "inspector Pressing crop: the 700-sample signal, the discarded 200 samples marked, the 500-sample result over it");
+        click($('.st-stage[data-stage="zscore"]', ins), "stage zscore"); flush(); ins = $('.st-insp[data-ds="ds006890"]');
+        expect(!!$(".st-zexpl", ins) && $$(".st-over", ins).length === 0 && $$(".st-col", ins).length === 2 && $$(".st-col .chart-title", ins)[0].textContent === T("st_in_zscore", 4, T("st_sig_crop"), "µV"),
+          "inspector Pressing z-score: input in µV and result in z side by side (two axes), why the waveform is kept");
+        click($('.st-stage[data-stage="car"]', ins), "stage car"); flush(); ins = $('.st-insp[data-ds="ds006890"]');
+      }
+      click($('.st-view [data-k="sA"]', ins), "trial A"); flush(); ins = $('.st-insp[data-ds="ds006890"]');
+      expect($$(".st-wave", ins).length === 2 && $$(".heat-svg", ins).length === 2, "inspector Pressing: the authorised training trial, waves and maps before and after");
+      click($('.st-stage[data-stage="std"]', ins), "stage std"); flush(); ins = $('.st-insp[data-ds="ds006890"]');
+      expect(ins.dataset.stage === "std" && (state.rep === "P01" ? !!$(".st-na", ins) : $$(".heat-svg", ins).length >= 1), "inspector Pressing: the representation's standardisation (or Not applicable for P01)");
+      click($('.st-rep [data-k="P06"]', ins), "rep P06"); flush(); ins = $('.st-insp[data-ds="ds006890"]');
+      expect(state.rep === "P06" && $('.st-stage[data-stage="rep"]', ins).textContent.includes("P06") && $$(".heat-svg", ins).length === 2, "inspector Pressing: the representation follows the chips (P06, standardised)");
+      state.rep = REP ? REP.order[0] : state.rep;
+      openElem("datos", false); flush();
+      expect($('.st-insp[data-ds="ds006890"]').dataset.stage === "raw", "inspector Pressing: the sheet «Datos» opens on the raw stage");
+      overview(); flush();
+      if (SY && SG.synth) {
+        setDs("synth"); syGo("pre"); flush();
+        const si = $('.st-insp[data-ds="synth"]');
+        expect(!!si && $$(".st-stage", si).length === 5 && $$(".st-wave", si).length === 2, "inspector Synth-E2E: five stages (raw with decoy → CAR → baseline → crop → z-score), before / after");
+      }
+      if (BC && SG.bci3) {
+        setDs("bci3"); syGo("pre"); flush();
+        let bi = $('.st-insp[data-ds="bci3"]');
+        expect(!!bi && $$(".st-stage.na", bi).length === (stChainOf("bci3").rep === "P01" ? 3 : 2) && $$(".st-rep .chip", bi).length === 2, "inspector BCI III: baseline and crop Not applicable (and P01's standardisation); P01 and P06");
+        click($('.st-view [data-k="sB"]', bi), "trial #2"); flush(); bi = $('.st-insp[data-ds="bci3"]');
+        expect($$(".heat-svg", bi).length === 2 && bi.textContent.includes("#2"), "inspector BCI III: trial #2 (authorised), waves and maps");
+        expect(!!$('.st-ops[data-op="car"]', bi) && $('.st-ops[data-op="car"]', bi).textContent.includes(T("st_car_all", intL(64))) && $$(".st-over", bi).length === 2,
+          "inspector BCI III CAR: the mean of the 64 channels subtracted in trial #2, raw (grey) and after CAR (blue) on one axis");
+        click($('.st-stage[data-stage="baseline"]', bi), "stage baseline"); flush(); bi = $('.st-insp[data-ds="bci3"]');
+        expect(!!$(".st-na", bi) && $$(".st-wave", bi).length === 0, "inspector BCI III: the baseline stage says why it does not apply");
+      }
+      if (FD && SG.ford) {
+        setDs("ford"); flush();
+        const fv = $("#ds-view");
+        expect(fordDs() && !fv.hidden && $("#ds-badge").textContent === T("ds_ford_badge") && $$('.stats [data-k]', fv).length === 2, "ford: selected, its label, two STSF tiles");
+        syGo("pre"); flush();
+        let fi = $('.st-insp[data-ds="ford"]');
+        expect(!!fi && $$("svg", fi).length === 0 && !!$(".st-statsonly", fi) && $$(".st-stage.na", fi).length === 2 && $$(".st-table thead th", fi).length === 7,
+          "ford inspector: statistics only (no SVG: no series, wave or map), CAR and baseline Not applicable, six stages");
+        click($('.st-sub [data-k="FordB"]', fi), "FordB"); flush(); fi = $('.st-insp[data-ds="ford"]');
+        expect($$("svg", fi).length === 0 && $('.st-table tr[data-k="neg_pct"] td:nth-child(2)', fi).textContent === pct2(SG.ford.FordB.stages[0].stats.neg_pct), "ford inspector: FordB's statistics");
+        syGo("train"); flush();
+        expect($$(".fd-panel tbody tr", fv).length === 10 && $('.fd-panel tr[data-clf="stsf"]', fv).textContent.includes(numL(FD.panel.FordA.find((x) => x.classifier === "stsf").accuracy, 4)) &&
+          $$(".fd-pairs tbody tr", fv).length === 5 && $$(".fd-disc p", fv).length === FD.discrepancies.length && fv.textContent.includes(numL(0.14, 2)), "ford: the panel of 10 (STSF), STSF's Spearman pairs with the documented discrepancies, |ρ| ≤ 0.14");
+        syGo("eval"); flush();
+        expect($$(".fd-masks tbody tr", fv).length === 8 && $('.fd-masks tr[data-ds="FordA"][data-inp="summaries"][data-clf="stsf"]', fv).textContent.includes("2 / 146"), "ford: the same masks on the MLP and STSF (FordA summaries: 2 of 146 errors)");
+        syGo("res"); flush();
+        expect($$(".fd-cons tbody tr", fv).length === 16 && $('.fd-cons tr[data-ds="FordB"][data-inp="summaries"][data-cons="stsf_tree_ensembles"]', fv).textContent.includes(sgnL(3.70, 2)), "ford: consensus with and without STSF (FordB summaries at 20 %: +3.70 pp)");
+        syGo("cmp"); flush();
+        expect($$(".fd-side tbody tr", fv).length === 9 && $$('.fd-side [data-st="na"]', fv).length === 2, "ford cmp: its metadata, CAR and baseline Not applicable");
+        readHash(`#elem=comparar&lang=${LANG}`); render(); flush();
+        expect(!!$('#rep-view .fd-side') && !!$('#rep-view .acc-glob td[data-b="ford"]'), "ford in Pressing's comparison: its card and its column in the table without filter");
+        readHash(`#ds=ford&sb=train&lang=${LANG}`); render(); flush();
+        expect(fordDs() && state.sb === "train", "link: #ds=ford&sb=train");
+      }
       setDs("ds006890"); overview(); flush();
     }
     { // CHG-0028: the linear walk-through crosses every page from the home page to the comparison, with no dead end, and back
@@ -5277,8 +5594,12 @@
           C.stages.forEach((x, i) => {
             $(`.chain-step[data-stage="${x.id}"]`, f).dispatchEvent(new MouseEvent("click", { bubbles: true })); flush();
             const prev = i ? C.stages[i - 1] : null, ov = !!prev && prev.unit === x.unit;
-            expect($$(".chain-plot path.wl.after", f).length === C.channels.length && $$(".chain-plot path.wl.before", f).length === (ov ? C.channels.length : 0),
-              `${where}: chain stage ${x.id}: lines`);
+            expect($$(".chain-plot path.wl.after", f).length === C.channels.length && $$(".chain-plot path.wl.before", f).length === (prev ? C.channels.length : 0) &&
+              $$(".chain-plot svg", f).length === (prev && !ov ? 2 : 1), `${where}: chain stage ${x.id}: lines (the input in grey: same axis, or its own axis when the unit changes)`);
+            expect(!prev || LANG !== "es" || $(".chain-info .ci-io", f).textContent.includes(prev.in) && $(".chain-info .ci-io", f).textContent.includes(x.out), `${where}: chain stage ${x.id}: input and result named`);
+            if (x.id === "car") expect(C.car_ref.length >= 2 && C.car_ref.every(([g]) => $('.ci-ops[data-op="car"]', f).textContent.includes(g)), `${where}: chain CAR: the spatial reference subtracted per group`);
+            if (x.id === "base") expect(C.channels.every((c) => $('.ci-ops[data-op="base"]', f).textContent.includes(c)), `${where}: chain baseline: the mean subtracted per channel`);
+            if (x.id === "crop") expect($$(".chain-plot rect.wband", f).length === 1 && (LANG !== "es" || f.textContent.includes(`Descartada (${C.n_full - C.n_crop} muestras)`)), `${where}: chain crop: the discarded samples marked`);
             expect($(".chain-info", f).textContent.includes(x.source) && (x.step === sid || !!$(`.chain-info [data-goto="${x.step}"]`, f)), `${where}: chain stage ${x.id}: source and link to ${x.step}`);
             counts2.chain_stages += 1;
           });
@@ -5729,6 +6050,14 @@
         syGo("carga"); flush(); click($('#ds-view .bc-trial [data-trial="1"]'), "trial 1"); flush(); i18nFlush(); left += check($("#ds-view .bc-trials"), `${L}: bci3 trial #2`);
         setDs("ds006890"); flush();
         if (REP) { openCmp(); flush(); i18nFlush(); left += check($("#rep-view"), `${L}: comparison with BCI III`); overflow(`${L}: comparison with BCI III`); overview(); flush(); }
+      }
+      if (FD) { // CHG-0041: every page of FordA / FordB
+        for (const pg of SY_PAGES) { setDs("ford"); syGo(pg); flush(); i18nFlush(); left += check($("#ds-view"), `${L}: ford ${pg}`) + check($("#ds-badge"), `${L}: ford badge`); overflow(`${L}: ford ${pg}`); }
+        setDs("ds006890"); flush();
+      }
+      if (SG) for (const [d, pg] of [["synth", "pre"], ["bci3", "pre"]]) { if (!DS.items[d]) continue; // the inspectors in their sample view too
+        setDs(d); syGo(pg); flush(); const vb = $('.st-view [data-k="sA"]'); if (vb) { click(vb, "trial A"); flush(); } i18nFlush(); left += check($("#ds-view"), `${L}: ${d} inspector`); overflow(`${L}: ${d} inspector`);
+        setDs("ds006890"); flush();
       }
       for (const r of D.routes) { startRoute(r.id); i18nFlush(); left += check($("#routebar"), `${L}: routebar`); routeGo(1); i18nFlush(); left += check($("#routebar"), `${L}: routebar`); }
       state.route = null;
