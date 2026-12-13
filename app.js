@@ -4144,6 +4144,33 @@
     }
     return null;
   }
+  function stCarDiag(chain) { // CAR per sheet (stages._car_diag, DEC-0108): before, the subtracted common signal μ_sheet(t), after; and whether μ_sheet(t) separates the classes
+    const D = chain.C.car_diag;
+    if (!D) return null;
+    const uv = (v) => `${numL(v, Math.abs(v) >= 100 ? 1 : 2)}`, pm = (a, b) => `${uv(a)} ± ${uv(b)}`;
+    const cls = D.classes.map((c) => T(`st_cd_cls_${c}`));
+    const name = (x) => (x.sheet === "*" ? T("st_cd_grid", intL(x.n_ch)) : x.span && x.span[2].length ? T("st_cd_span_wo", x.sheet, x.span[0], x.span[1], x.span[2].join(", "), intL(x.n_ch))
+      : x.span ? T("st_cd_span", x.sheet, x.span[0], x.span[1], intL(x.n_ch)) : `${x.sheet} (${intL(x.n_ch)})`);
+    const win = [stMs(D.win_ms[0]), stMs(D.win_ms[1])];
+    const head = [T("st_cd_h_sheet"), T("st_cd_h_before"), T("st_cd_h_ref"), T("st_cd_h_after"), T("st_cd_h_diff", cls[0], cls[1], ...win), T("st_cd_h_d"), T("st_cd_h_acc"), T("st_cd_h_auc", intL(D.boot))];
+    const rows = D.sheets.map((x) => ({ attrs: { "data-sheet": x.sheet }, cells: [name(x), pm(x.before[0], x.before[1]), `${pm(x.ref[0], x.ref[1])} · ${T("st_cd_ptp", uv(x.ref[2]))}`,
+      `${pm(x.after[0], x.after[1])} · ${T("st_cd_max", expL(x.after[2], 1))}`, uv(x.diff), numL(x.d, 3), `${numL(100 * x.acc, 1)} %`, `${numL(x.auc, 3)} [${numL(x.ci[0], 3)}, ${numL(x.ci[1], 3)}]`] }));
+    const figs = D.sheets.map((x) => {
+      const host = h("div", { class: "chart-host" });
+      const ser = (k) => ({ key: D.classes[k], v: x.classes[k].mean, band: { q25: x.classes[k].q25, q75: x.classes[k].q75 }, t0: D.t0_ms, dx: D.dx_ms, cls: `st-c${k}` });
+      const shade = D.win_ms[0] > D.t0_ms ? [{ x0: D.win_ms[0], x1: D.win_ms[1], cls: "win", label: T("st_cd_win") }] : [];
+      mount(host, (w) => stWave([ser(0), ser(1)], { time: true, unit: "µV", shade, label: `${x.sheet === "*" ? T("st_cd_grid", intL(x.n_ch)) : x.sheet}: μ(t) ${cls[0]} / ${cls[1]}` }, w));
+      return add(h("figure", { class: "chart st-col st-cd-fig", "data-sheet": x.sheet }), tn("figcaption", { class: "chart-title" }, T("st_cd_fig", x.sheet === "*" ? T("st_cd_grid", intL(x.n_ch)) : x.sheet)), host);
+    });
+    const legend = add(h("div", { class: "legend-row st-legend" }), cls.map((c, k) => add(h("span", { class: "lg" }), h("span", { class: `lg-key line st-c${k}` }), tn("span", {}, T("st_cd_lg", c, intL(D.sheets[0].classes[k].n))))),
+      tn("span", { class: "small" }, T("st_cd_band")));
+    const verdict = D.sheets.map((x) => { const sh = x.sheet === "*" ? T("st_cd_grid", intL(x.n_ch)) : x.sheet, ov = x.ci[0] <= 0.5 && 0.5 <= x.ci[1];
+      return T(ov ? "st_cd_v_overlap" : "st_cd_v_shift", sh, numL(x.auc, 3), numL(x.ci[0], 3), numL(x.ci[1], 3), numL(x.d, 3)); });
+    return add(h("section", { class: "st-cd" }), tn("h4", {}, T("st_cd_title")),
+      tn("p", { class: "small" }, T("st_cd_lead", intL(D.n_test), intL(D.n_fit), T(`st_cd_fit_${chain.C.fit || "train"}`), ...win, expL(D.eps, 0))),
+      tTable(head, rows, "st-cd-table"), add(h("div", { class: "st-cols" }), figs), legend,
+      add(h("div", { class: "prelim st-cd-note", role: "note" }), tn("p", {}, `${verdict.join(" ")} ${T("st_cd_v_read")}`)));
+  }
   function stPanel(I, chain, st, prev) { // the operation: input (grey) and result (blue) on one axis where they share it; else side by side
     const C = chain.C, prof = I.view === "profile", kids = [];
     const outL = stLegOut(chain, st), inL = prev ? stLegIn(chain, prev, st) : null;
@@ -4178,7 +4205,8 @@
       : add(h("div", { class: "legend-row st-legend" }), (st.t0_ms != null ? C.channels : [T("st_feat_vector")]).map((c, k) => add(h("span", { class: "lg" }), h("span", { class: `lg-key line st-c${k}` }), tn("span", { translate: "no" }, c))),
         prof ? tn("span", { class: "small" }, T("st_band_iqr", intL(C.set.n))) : null);
     return [add(h("div", { class: "st-cols" }), kids), stOps(I, chain, st), legend,
-      st.id === "zscore" && prev ? tn("p", { class: "legend small st-zexpl" }, T("st_z_expl", T(`st_fit_${C.fit || "train"}`))) : null].filter(Boolean);
+      st.id === "zscore" && prev ? tn("p", { class: "legend small st-zexpl" }, T("st_z_expl", T(`st_fit_${C.fit || "train"}`))) : null,
+      st.id === "car" ? stCarDiag(chain) : null].filter(Boolean);
   }
   function stTable(chain, sel) { // one column per stage: the forensic statistics
     const head = [T("st_h_metric"), ...chain.stages.map((st, i) => `${i + 1}. ${stLabel(st, chain.rep)}` + (i === sel ? " ◂" : ""))]; // the chain's and the charts' numbers
@@ -5390,13 +5418,14 @@
     if (SG) { // CHG-0041: the stage-by-stage inspector of every dataset, and FordA / FordB (DEC-0107)
       overview(); flush();
       const pct2 = (v) => `${numL(v, 2)} %`;
+      const noCd = (sel, root) => $$(sel, root).filter((e) => !e.closest(".st-cd")); // the stage's own panel, without the CAR-per-sheet block
       openElem("preprocesado", false); flush();
       let ins = $('.st-insp[data-ds="ds006890"]');
       const P = stChainOf("ds006890");
       expect(!!ins && ins.dataset.stage === "car" && $$(".st-table thead th", ins).length === P.stages.length + 1 && $$(".st-stage", ins).length === P.stages.length &&
         $('.st-table tr[data-k="neg_pct"] td:nth-child(2)', ins).textContent === pct2(P.stages[0].stats.neg_pct) && $('.st-table tr[data-k="shape"] td:nth-child(5)', ins).textContent.includes("500"),
         "inspector Pressing: the chain (raw → CAR → baseline → crop → z-score → representation → standardisation), the forensic table, % negatives of the raw stage, the crop's shape");
-      expect($$(".st-cols .st-col", ins).length === 2 && $$(".st-wave", ins).length === 2 && $$(".st-band", ins).length === 4 && !!$(".st-note", ins), "inspector Pressing: before / after, aggregated profiles with their IQR bands, the automatic note");
+      expect(noCd(".st-cols .st-col", ins).length === 2 && noCd(".st-wave", ins).length === 2 && noCd(".st-band", ins).length === 4 && !!$(".st-note", ins), "inspector Pressing: before / after, aggregated profiles with their IQR bands, the automatic note");
       { // CHG-0041 follow-up: input (grey) and result (blue) named by number and role; what each operation subtracted; the crop's discarded span
         const pc = P.C, nm = (i) => `${i + 1}. ${stLabel(P.stages[i], P.rep)}`;
         expect($$(".st-over", ins).length === 2 && $$(".st-line.st-in", ins).length === 2 && $$(".st-line.st-out", ins).length === 2 &&
@@ -5404,6 +5433,12 @@
           pc.ops.set.car_ref.length >= 2 && pc.ops.set.car_ref.every(([g]) => $('.st-ops[data-op="car"]', ins).textContent.includes(g)) &&
           $$(".st-table thead th", ins).slice(1).every((th, i) => th.textContent.startsWith(nm(i))),
           "inspector Pressing CAR: «1. Señal cruda (antes de CAR)» in grey, «2. Señal tras CAR (resultante)» in blue, the spatial reference subtracted per group, the table's numbered stages");
+        { const D = pc.car_diag, cd = $(".st-cd", ins);
+          expect(!!D && !!cd && D.sheets.length === 2 && D.sheets.every((x) => !!$(`.st-cd-table tr[data-sheet="${x.sheet}"]`, cd) && !!$(`.st-cd-fig[data-sheet="${x.sheet}"] .st-band.st-c0`, cd) &&
+              x.after[2] <= D.eps && x.ci[0] <= x.auc && x.auc <= x.ci[1] && x.classes.every((c) => c.mean.length === x.classes[0].mean.length)) &&
+              $$('.st-cd-fig [data-shade="win"]', cd).length === 2 && D.sheets.every((x) => $(".st-cd-note", cd).textContent.includes(x.sheet)) &&
+              D.sheets.reduce((a, x) => a + x.n_ch, 0) === pc.all_channels.length && D.n_test === pc.set.n,
+            "inspector Pressing CAR per sheet: before / μ_sheet(t) / after per sheet (|mean| ≤ 1e-12 µV), Left vs Right separability, class curves with the window, the automatic note"); }
         click($('.st-stage[data-stage="baseline"]', ins), "stage baseline"); flush(); ins = $('.st-insp[data-ds="ds006890"]');
         expect(!!$('.st-ops[data-op="baseline"]', ins) && pc.channels.every((c) => $('.st-ops[data-op="baseline"]', ins).textContent.includes(c)) && $$('[data-shade="win"]', ins).length === 2,
           "inspector Pressing baseline: the mean subtracted per channel over −700..−500 ms, the window marked");
@@ -5416,7 +5451,7 @@
         click($('.st-stage[data-stage="car"]', ins), "stage car"); flush(); ins = $('.st-insp[data-ds="ds006890"]');
       }
       click($('.st-view [data-k="sA"]', ins), "trial A"); flush(); ins = $('.st-insp[data-ds="ds006890"]');
-      expect($$(".st-wave", ins).length === 2 && $$(".heat-svg", ins).length === 2, "inspector Pressing: the authorised training trial, waves and maps before and after");
+      expect(noCd(".st-wave", ins).length === 2 && $$(".heat-svg", ins).length === 2, "inspector Pressing: the authorised training trial, waves and maps before and after");
       click($('.st-stage[data-stage="std"]', ins), "stage std"); flush(); ins = $('.st-insp[data-ds="ds006890"]');
       expect(ins.dataset.stage === "std" && (state.rep === "P01" ? !!$(".st-na", ins) : $$(".heat-svg", ins).length >= 1), "inspector Pressing: the representation's standardisation (or Not applicable for P01)");
       click($('.st-rep [data-k="P06"]', ins), "rep P06"); flush(); ins = $('.st-insp[data-ds="ds006890"]');
@@ -5428,7 +5463,7 @@
       if (SY && SG.synth) {
         setDs("synth"); syGo("pre"); flush();
         const si = $('.st-insp[data-ds="synth"]');
-        expect(!!si && $$(".st-stage", si).length === 5 && $$(".st-wave", si).length === 2, "inspector Synth-E2E: five stages (raw with decoy → CAR → baseline → crop → z-score), before / after");
+        expect(!!si && $$(".st-stage", si).length === 5 && noCd(".st-wave", si).length === 2, "inspector Synth-E2E: five stages (raw with decoy → CAR → baseline → crop → z-score), before / after");
       }
       if (BC && SG.bci3) {
         setDs("bci3"); syGo("pre"); flush();
@@ -5438,6 +5473,10 @@
         expect($$(".heat-svg", bi).length === 2 && bi.textContent.includes("#2"), "inspector BCI III: trial #2 (authorised), waves and maps");
         expect(!!$('.st-ops[data-op="car"]', bi) && $('.st-ops[data-op="car"]', bi).textContent.includes(T("st_car_all", intL(64))) && $$(".st-over", bi).length === 2,
           "inspector BCI III CAR: the mean of the 64 channels subtracted in trial #2, raw (grey) and after CAR (blue) on one axis");
+        { const D = SG.bci3.car_diag, cd = $(".st-cd", bi);
+          expect(!!D && !!cd && D.sheets.length === 1 && D.sheets[0].n_ch === 64 && $$(".st-cd-table tbody tr", cd).length === 1 && $(".st-cd-table", cd).textContent.includes(T("st_cd_grid", intL(64))) &&
+              D.n_test === 100 && $$(".st-cd-fig [data-shade]", cd).length === 0 && cd.textContent.includes(T("st_cd_cls_y_minus1")),
+            "inspector BCI III CAR: the 8 × 8 grid as one sheet, classes y−1 / y+1, LDA day 1 → day 2 over the whole window"); }
         click($('.st-stage[data-stage="baseline"]', bi), "stage baseline"); flush(); bi = $('.st-insp[data-ds="bci3"]');
         expect(!!$(".st-na", bi) && $$(".st-wave", bi).length === 0, "inspector BCI III: the baseline stage says why it does not apply");
       }

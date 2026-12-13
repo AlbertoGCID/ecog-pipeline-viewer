@@ -1317,3 +1317,5 @@ details.drawer.in-tab > .dr-inner { padding: 0; }
 .ds-badge[data-ds="ford"] { background: var(--series-3); color: #fff; }
 .fd-panel tr.current td, .fd-cons tr.current td { background: var(--accent-soft); }
 .fd-disc p { margin: .15rem 0; }
+.st-cd { display: flex; flex-direction: column; gap: .5rem; margin-top: .75rem; padding-top: .75rem; border-top: 1px solid var(--line, rgba(127,127,127,.25)); }
+.st-cd h4 { margin: 0; }
