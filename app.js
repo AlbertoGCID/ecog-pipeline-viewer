@@ -2206,7 +2206,11 @@
     // CHG-0027: the context of the study opens from four hotspots on the engraving, so the flow diagram fits on the
     // first screen; one discreet line under the engraving says the pins open (the row of pills went in CHG-0029)
     hsPins();
+    // CHG-0043: the plate's label sits right under its right corner (over the engraving it would cover a hotspot),
+    // then the visual key, shown with the symbol itself (a sample, not a control)
+    if (D.plate && D.plate.hotspots) { const tag = affTag("aff_plate"); tag.classList.add("aff-plate"); sec.appendChild(tag); }
     sec.appendChild(tn("p", { class: "hs-hint" }, T("hs_hint")));
+    sec.appendChild(add(tn("p", { class: "aff-legend" }), tn("span", { class: "aff-key", "aria-hidden": "true" }, T("aff_key")), tn("span", {}, ` ${T("aff_legend")}`)));
     if (state.hs && $("#hs-modal")) openHs(state.hs, hsReturn); // a language change redraws the open card
   }
 
@@ -4845,6 +4849,40 @@
   const LS = $("#lang-switch");
   LANGS.forEach(([l, name]) => LS.appendChild(h("button", { type: "button", class: "lang-btn", "data-lang": l, lang: l, "aria-pressed": "false", on: { click: () => setLang(l, true) } }, esc(name))));
   const TITLE_ES = `${META.title} · visor forense`;
+  // ------------------------------------------------------------------ CHG-0043: affordance, what can be clicked
+  // One pass over every inserted node, so no builder has to remember it: the HTML controls that do not look like buttons
+  // (cards, rows, drawers, pills, stage buttons) get .is-clickable (amber frame, ✦ in the corner); every clickable group of
+  // an SVG gets a small ✦ on the top-right corner of its box (its first <rect>, read from its attributes, so it also works
+  // while the figure is hidden), and its figure gets the label «✦ interactive figure» above its top-right corner.
+  const AFF_HTML = ".rep-card, tr.cmp-row, tr.acc-row, .prep-st, .chip, .chain-step, .sc, .bt-day, button.bt-head, details > summary";
+  const AFF_SVG = ".fblock, .node, .snode, .cev.haswin, .hday, .hcard-head, .apart";
+  const AFF_TAG_SVG = "aff_svg";
+  const affTag = (key) => add(tn("div", { class: "aff-tag", "data-k": key, "aria-hidden": "true" }), tn("b", {}, "✦"), tn("span", {}, ` ${T(key)}`));
+  function affPin(g) {
+    if (g.querySelector(":scope > .aff-pin")) return;
+    const r = g.querySelector(":scope > rect");
+    if (!r) return;
+    const x = +r.getAttribute("x") || 0, y = +r.getAttribute("y") || 0, w = +r.getAttribute("width") || 0;
+    const k = Math.min(6, w / 2), cx = x + w - k, cy = y + k, a = 4.2, b = 1.1; // a four-pointed star, like ✦
+    g.classList.add("aff-g");
+    g.appendChild(s("path", { class: "aff-pin", "aria-hidden": "true",
+      d: `M${cx},${cy - a} L${cx + b},${cy - b} L${cx + a},${cy} L${cx + b},${cy + b} L${cx},${cy + a} L${cx - b},${cy + b} L${cx - a},${cy} L${cx - b},${cy - b} Z` }));
+    const svg = g.ownerSVGElement, prev = svg && svg.previousElementSibling;
+    if (svg && svg.parentNode && !(prev && prev.classList.contains("aff-tag"))) svg.parentNode.insertBefore(affTag(AFF_TAG_SVG), svg);
+  }
+  function affMark(root) {
+    const all = (sel) => (root.matches(sel) ? [root] : []).concat([...root.querySelectorAll(sel)]);
+    all(AFF_HTML).forEach((e) => e.classList.add("is-clickable"));
+    all(AFF_SVG).forEach(affPin);
+  }
+  function affHandle(recs) {
+    for (const r of recs) for (const n of r.addedNodes) if (n.nodeType === 1 && n.isConnected) affMark(n);
+    // a label whose figure was redrawn elsewhere or removed goes with it
+    for (const t of $$(".aff-tag:not(.aff-plate)")) { const nx = t.nextElementSibling; if (!nx || !nx.matches("svg") || !nx.querySelector(".aff-pin")) t.remove(); }
+  }
+  const affObs = typeof MutationObserver === "function" ? new MutationObserver(affHandle) : null;
+  const affFlush = () => { if (affObs) affHandle(affObs.takeRecords()); };
+  const affRelabel = () => $$(".aff-tag").forEach((t) => { t.lastChild.textContent = ` ${T(t.dataset.k)}`; });
   function setLang(l, redraw) {
     if (!LOCALE[l]) l = "es";
     if (i18nObs) i18nHandle(i18nObs.takeRecords()); // finish what is pending in the old language
@@ -4856,6 +4894,7 @@
     $$(".lang-btn", LS).forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.lang === l)));
     LS.setAttribute("aria-label", LANG_LABEL[l]);
     if (redraw) { hideTip(); keepingUi = true; try { render(); } finally { keepingUi = false; } }
+    affFlush(); affRelabel();
     if (i18nObs) i18nObs.takeRecords();
     trTree(document.body);
     if (i18nObs) i18nObs.takeRecords();
@@ -4911,6 +4950,8 @@
   window.addEventListener("resize", () => { clearTimeout(rz); rz = setTimeout(() => mounted.forEach((m) => { if (m.host.isConnected) { m.host.innerHTML = ""; m.host.appendChild(m.draw(Math.max(280, m.host.clientWidth))); } }), 120); });
   window.addEventListener("hashchange", () => { readHash(); render(); if (state.hs && !$("#hs-modal")) openHs(state.hs); });
   if (i18nObs) i18nObs.observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: T_ATTRS });
+  if (affObs) affObs.observe(document.body, { subtree: true, childList: true });
+  affMark(document.body);
   readHash();
   setLang(/[?&]selftest\b/.test(location.search) ? "es" : LANG0, false);
   render();
@@ -4928,7 +4969,28 @@
     const click = (el, what) => { expect(!!el, `missing: ${what}`); if (el) el.dispatchEvent(new MouseEvent("click", { bubbles: true })); };
     const flush = () => mounted.forEach((m) => { if (m.host.isConnected && !m.host.firstChild) { m.host.appendChild(m.draw(Math.max(280, m.host.clientWidth))); } });
     const seenOverflow = new Set();
+    const seenAff = new Set();
+    function affCheck(where) { // CHG-0043: every clickable is marked, every clickable figure is labelled, in the reading language
+      affFlush();
+      const once = (ok, key, msg) => { if (!ok && !seenAff.has(key)) { seenAff.add(key); expect(false, `${where}: ${msg}`); } };
+      for (const e of $$(AFF_HTML)) once(e.classList.contains("is-clickable"), `h:${e.className}`, `affordance: ${e.tagName.toLowerCase()}.${e.className} not marked`);
+      for (const g of $$(AFF_SVG)) {
+        if (!g.querySelector(":scope > rect")) continue;
+        const svg = g.ownerSVGElement, prev = svg && svg.previousElementSibling;
+        once(!!g.querySelector(":scope > .aff-pin"), `p:${g.getAttribute("class")}`, `affordance: ${g.getAttribute("class")} without its ✦`);
+        once(!!prev && prev.classList.contains("aff-tag"), `t:${g.getAttribute("class")}`, `affordance: the figure of ${g.getAttribute("class")} without its label`);
+      }
+      for (const t of $$(".aff-tag")) once(t.textContent === `✦ ${T(t.dataset.k)}`, `l:${LANG}:${t.dataset.k}`, `affordance: label «${t.textContent}» not in ${LANG}`);
+      once($("#frontis").hidden || !!$("#home > .aff-tag.aff-plate"), "plate", "affordance: the frontispiece without its label");
+      for (const t of $$(".aff-tag")) { // the label is not covered by a help button (lanes, inputs, checks)
+        const box = t.closest(".lanes-wrap, .io-wrap, .checks-wrap, .stat, .sha-row"), hb = box && $(":scope > button.help", box), a = t.getBoundingClientRect(), b = hb && hb.getBoundingClientRect();
+        once(!b || !b.width || !a.width || b.left >= a.right - 1 || b.bottom <= a.top || b.top >= a.bottom || [...t.children].every((c) => c.getBoundingClientRect().right <= b.left + 1), `hb:${box && box.className}`, `affordance: a help button covers the label in ${box && box.className}`);
+      }
+      once($("#home").hidden || !!$("#home .aff-legend .aff-key"), "legend", "affordance: the home page without its key");
+      once($$(".elem-card.is-clickable, .card:not(.rep-card).is-clickable, .ref-card.is-clickable").length === 0, "static", "affordance: a descriptive card marked as clickable");
+    }
     function overflow(where) { // no element may stick out of the viewport horizontally (phone widths included)
+      affCheck(where);
       const vw = document.documentElement.clientWidth;
       for (const el of $$("body *")) {
         if (el.closest("[hidden], .table-wrap, .schema-scroll, pre, .tooltip, #selftest-result")) continue;
@@ -4966,6 +5028,7 @@
         const need = (fg, bgs, min) => bgs.forEach((bg) => { const r = ratio(fg, bg); expect(r >= min, `${t} theme: contrast ${fg} on ${bg} = ${r.toFixed(2)} (< ${min})`); });
         const papers = ["--bg", "--surface", "--surface-2", "--surface-3", "--code-bg"];
         need("--text", papers, 7); need("--muted", papers, 4.5); need("--accent", ["--bg", "--surface", "--surface-2", "--accent-soft"], 4.5);
+        need("--aff-ink", [...papers, "--aff-tint", "--aff-tint-hi"], 4.5); need("--aff-ink-hi", ["--surface", "--aff-tint-hi"], 4.5); need("--text", ["--aff-tint", "--aff-tint-hi"], 7); // CHG-0043
         need("--accent-text", ["--accent"], 4.5); need("--good", ["--surface", "--good-soft"], 4.5); need("--bad", ["--surface", "--bad-soft"], 4.5); need("--warn", ["--surface", "--surface-2"], 4.5);
         ["kw", "str", "com", "num", "fn", "def", "dec", "sec", "key"].forEach((k) => need(`--tk-${k}`, ["--code-bg"], 4.5));
         ["--series-1", "--series-2", "--series-3", "--rep-1", "--rep-2", "--rep-3", "--rep-4", "--rep-5", "--rep-6", "--cls-left", "--cls-right"].forEach((v) => need(v, ["--surface"], 3));

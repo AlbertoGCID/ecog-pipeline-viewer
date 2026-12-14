@@ -1319,3 +1319,61 @@ details.drawer.in-tab > .dr-inner { padding: 0; }
 .fd-disc p { margin: .15rem 0; }
 .st-cd { display: flex; flex-direction: column; gap: .5rem; margin-top: .75rem; padding-top: .75rem; border-top: 1px solid var(--line, rgba(127,127,127,.25)); }
 .st-cd h4 { margin: 0; }
+
+/* CHG-0043: affordance. An amber frame with ✦ in its top-right corner marks what can be clicked; a figure whose parts can
+   be clicked carries the «✦ interactive figure» label and a ✦ on each clickable box. Descriptive cards keep the plain
+   paper. The ✦ carries the non-text contrast (≥ 4.5:1 on every paper and tint, checked by ?selftest); the frame is soft. */
+:root { --aff-ink: #874c0b; --aff-ink-hi: #6e3606; --aff-line: #c49a62; --aff-tint: #f8ebd6; --aff-tint-hi: #f6e2c2; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) { --aff-ink: #e09f3e; --aff-ink-hi: #f6c879; --aff-line: #7a5a2e; --aff-tint: #2c2317; --aff-tint-hi: #3a2b17; }
+}
+:root[data-theme="dark"] { --aff-ink: #e09f3e; --aff-ink-hi: #f6c879; --aff-line: #7a5a2e; --aff-tint: #2c2317; --aff-tint-hi: #3a2b17; }
+
+/* the selected state of a control (accent background) is left as it is */
+.is-clickable:not([aria-checked="true"], [aria-pressed="true"], .current, tr) { border: 1px solid var(--aff-line); background-color: var(--aff-tint); }
+.is-clickable { cursor: pointer; position: relative; transition: border-color .15s, box-shadow .15s, background-color .15s, transform .15s; }
+.is-clickable::after { content: "\2726"; position: absolute; top: 3px; right: 5px; font-size: .62rem; line-height: 1; color: var(--aff-ink); pointer-events: none; }
+.is-clickable:not([aria-checked="true"], [aria-pressed="true"], .current, tr):is(:hover, :focus-visible) { border-color: var(--glow); background-color: var(--aff-tint-hi);
+  box-shadow: 0 2px 0 -1px color-mix(in srgb, var(--aff-ink) 35%, transparent), 0 0 0 3px color-mix(in srgb, var(--glow) 16%, transparent); }
+.is-clickable:is(:hover, :focus-visible)::after { color: var(--aff-ink-hi); transform: scale(1.25); }
+.is-clickable:is([aria-checked="true"], [aria-pressed="true"], .current)::after { color: inherit; opacity: .85; }
+.rep-card.is-clickable:hover { transform: translateY(-1px); }
+.prep-st.is-clickable:not(.current) { border-left: 3px solid var(--amber); padding-right: 1.1rem; }
+.prep-st.leak.is-clickable { border-left-color: var(--series-2); }
+.sc.sc-audit.is-clickable:not(.current) { border-left: 3px solid var(--amber); }
+/* pills and small buttons: the ✦ rides the text, raised, so the pill keeps its height */
+:is(.chip, .chain-step, .sc, .bt-day, button.bt-head).is-clickable::after { position: static; display: inline-block; margin-left: .3em; vertical-align: .45em; font-size: .5rem; }
+/* drawers: the summary is the clickable band of a framed box */
+summary.is-clickable:not([aria-checked="true"], [aria-pressed="true"], .current, tr) { border: 0; border-radius: inherit; padding-right: 1.5rem; }
+summary.is-clickable::after { top: 5px; right: 7px; }
+details[open] > summary.is-clickable { border-bottom: 1px solid var(--aff-line); border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
+details.drawer > summary.is-clickable > button.help { margin-right: .1rem; }
+/* table rows: the frame and the tint go on the cells, the ✦ on the last one */
+tr.is-clickable::after { content: none; }
+tr.is-clickable:not(.current) > td { background-color: var(--aff-tint); box-shadow: inset 0 1px 0 var(--aff-line), inset 0 -1px 0 var(--aff-line); }
+tr.is-clickable > td:first-child { box-shadow: inset 1px 1px 0 var(--aff-line), inset 0 -1px 0 var(--aff-line); }
+tr.is-clickable > td:last-child { position: relative; padding-right: 1.25rem; }
+tr.is-clickable > td:last-child::after { content: "\2726"; position: absolute; top: 4px; right: 5px; font-size: .62rem; line-height: 1; color: var(--aff-ink); pointer-events: none; }
+tr.is-clickable:is(:hover, :focus-visible) > td { background-color: var(--aff-tint-hi); box-shadow: inset 0 1px 0 var(--glow), inset 0 -1px 0 var(--glow); }
+tr.is-clickable:is(:hover, :focus-visible) > td:last-child::after { color: var(--aff-ink-hi); }
+
+/* figures: the label above the figure's top-right corner, the ✦ on each clickable box */
+.aff-tag { display: block; width: 100%; flex: 0 0 100%; text-align: right; font: italic .72rem/1.3 var(--serif); letter-spacing: .03em; color: var(--muted); margin: 0 0 3px; pointer-events: none; }
+.aff-tag b { color: var(--aff-ink); font-style: normal; font-weight: 400; }
+#home > .aff-tag.aff-plate { float: right; width: auto; max-width: 100%; margin: 3px 0 0 1rem; }
+:is(.lanes-wrap, .io-wrap, .checks-wrap, .stat) .aff-tag { padding-right: 2rem; } /* the corner help button of those boxes */
+.aff-g { cursor: pointer; }
+.aff-pin { fill: var(--aff-ink); stroke: var(--surface); stroke-width: .9; paint-order: stroke; pointer-events: none; transition: fill .15s; }
+.aff-g:is(:hover, :focus-visible) .aff-pin { fill: var(--aff-ink-hi); }
+.aff-g:is(:hover, :focus-visible) > rect:first-of-type { filter: drop-shadow(0 0 4px color-mix(in srgb, var(--glow) 50%, transparent)); }
+/* the hotspots of the frontispiece: the label wears the same frame and ✦ */
+.hs-label { border-color: var(--aff-line); background: color-mix(in srgb, var(--aff-tint) 92%, transparent); }
+.hs-label::after { content: " \2726"; color: var(--aff-ink); }
+.hs-pin:is(:hover, :focus-visible) .hs-label { background: var(--aff-tint-hi); }
+
+/* the key on the home page: a sample of the frame (not a control) and what it means */
+.aff-legend { margin: 2px 0 6px; font-size: .8rem; color: var(--muted); display: flex; flex-wrap: wrap; align-items: baseline; gap: .2rem .5rem; }
+.aff-key { position: relative; display: inline-block; border: 1px solid var(--aff-line); background: var(--aff-tint); color: var(--text); border-radius: 3px; padding: .02rem 1.2rem .02rem .45rem; font-size: .74rem; font-weight: 600; }
+.aff-key::after { content: "\2726"; position: absolute; top: 2px; right: 4px; font-size: .6rem; line-height: 1; color: var(--aff-ink); }
+@media print { .aff-tag, .aff-legend, .aff-pin, .is-clickable::after, tr.is-clickable > td:last-child::after { display: none !important; } }
+@media (forced-colors: active) { .is-clickable:not(tr), .aff-key { border: 1px solid ButtonText; } .aff-pin { fill: ButtonText; } }
