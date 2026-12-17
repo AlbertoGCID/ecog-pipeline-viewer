@@ -54,6 +54,9 @@
   function wrap(text, max, lines = 2) {
     text = trString(text);
     if (HARVEST) return [String(text)];
+    return wrapLines(String(text), max, lines);
+  }
+  function wrapLines(text, max, lines = 2) { // text already in the reading language (curated texts never go through the catalogue)
     const pieces = []; // [text, space before]; every CJK character can start a line, closing punctuation never does
     String(text).split(/[ \t\n]+/).filter(Boolean).forEach((w) => {
       (w.match(/[\u2e80-\u9fff\uf900-\ufaff\uff00-\uffef]|[^\u2e80-\u9fff\uf900-\ufaff\uff00-\uffef]+/g) || [w]).forEach((pc, k) => {
@@ -2326,8 +2329,8 @@
       if (it.sample) mount(host, (W) => heatmap(it.sample, 0, Math.max(240, W)));
       grid.appendChild(card);
     }
-    const wa = windowAnim();
-    return [elP(T("el_rep_lead", REP.order.length), "elem-lead"), wa ? elSec(T("win_title"), [wa], "win_anim") : null, grid];
+    const wa = windowAnim(), ig = repInfographic("tab");
+    return [elP(T("el_rep_lead", REP.order.length), "elem-lead"), ig ? elSec(T("ig_title"), [ig], "rep_ig") : null, wa ? elSec(T("win_title"), [wa], "win_anim") : null, grid];
   }
   // ---- tab 4, part B: every model of the panel, with its architecture, dimensions and hyperparameters
   function elModels() {
@@ -2609,8 +2612,265 @@
     return box;
   }
 
+  // ---- CHG-0044: the six representations as one interactive plate (tab «Representaciones» and step p10).
+  // Parameters, dimensions and results come from VIEWER_DATA (RUN-0019's definitions, RUN-0025's hits); the waves are
+  // the first sample trial of P01; the bars, links and filtered wave are computed here from that trial as the code does.
+  const IG_KIND = (it) => {
+    const names = it.steps.map((x) => x.step), dmd = (it.steps.find((x) => x.step === "DynamicModeFeatures") || {}).params;
+    return names.includes("BandPass") && dmd ? "bp_dmd" : dmd ? (dmd.aggregate === "concat" ? "dmd_win" : "dmd_whole")
+      : names.includes("TangentSpaceCovariance") ? "cov" : names.includes("BandPower") ? "spec" : names.includes("TimeSeriesVector") ? "flat" : null;
+  };
+  const IG_ORDER = () => [...REP.order].sort(); // the teaching order P01, P06, P11, P12, P17, P19 (colours stay the campaign's)
+  const bandTxt = (bs) =>bs.map((b) => b.join("–")).join(" · ");
+  function igModel(it, fs) { // what the code computes, built from the run's own step parameters: formula lines and dimensions
+    const ch = it.dims_in[0], n = it.dims_in[1], lines = [];
+    let dims = null;
+    for (const st of it.steps) {
+      const p = st.params || {};
+      if (st.step === "TimeSeriesVector") { lines.push(`x = vec(Z),  Z ∈ ℝ^(${ch} × ${n})`); dims = [`${ch} × ${n}`, ch * n]; }
+      else if (st.step === "BandPower") {
+        lines.push(`P_c(f) = 2·|FFT(w_Hann · (z_c − z̄_c))|² / (fs · Σw²)`, `x_c,b = ${p.scale === "log" ? "ln " : ""}Σ_{f ∈ [lo, hi)} P_c(f) · Δf`, `b ∈ { ${bandTxt(p.bands)} } Hz`);
+        dims = [`${ch} × ${p.bands.length}`, ch * p.bands.length];
+      } else if (st.step === "TangentSpaceCovariance") {
+        const a = p.shrinkage;
+        lines.push(`Σ = (1/T) · Z̃ Z̃ᵀ,   C = (1 − ${a}) · Σ + ${a} · tr(Σ)/${ch} · I`, `R = exp( (1/N) · Σ_i log C_i ),  i ∈ ${T("ig_train")}`,
+          `x = triu( log( R^−½ · C · R^−½ ) ),  ${T("ig_offdiag")} × √2`);
+        dims = [`${ch} × (${ch} + 1) / 2`, (ch * (ch + 1)) / 2];
+      } else if (st.step === "BandPass") {
+        const [lo, hi] = p.band;
+        lines.push(p.method === "fft_ideal_zero_padded" ? `z ← IFFT( 1_[${lo}, ${hi}) Hz · FFT( [0_${n} | z | 0_${n}] ) )[${n} : ${2 * n}]` : `z ← IFFT( 1_[${lo}, ${hi}) Hz · FFT(z) )`);
+      } else if (st.step === "DynamicModeFeatures") {
+        const nw = Math.floor((n - p.window_samples) / p.step_samples) + 1, ms = (k) => Math.round((k * 1000) / fs);
+        lines.push(nw > 1 ? T("ig_wins", nw, ms(p.window_samples), ms(p.step_samples)) : T("ig_win1", ms(p.window_samples)),
+          `H = Hankel(z, d = ${p.delays}),   H₂ ≈ A · H₁,   rank r = ${p.rank}`,
+          `x_c,b${nw > 1 ? ",w" : ""} = Σ_{k : f_k ∈ b} |φ_ck · b_k|²,   f_k = |arg λ_k| · fs / 2π`, `b ∈ { ${bandTxt(p.bands)} } Hz`);
+        dims = p.aggregate === "concat" ? [`${ch} × ${p.bands.length} × ${nw}`, ch * p.bands.length * nw] : [`${ch} × ${p.bands.length}`, ch * p.bands.length];
+      } else if (st.step !== "Vectorise") lines.push(st.step);
+    }
+    if (it.standardise !== "none") lines.push(`x ← (x − μ_train) / σ_train   (${it.standardise})`);
+    return { lines, dims };
+  }
+  const igCall = (st) => `${st.step}(${Object.entries(st.params || {}).map(([k, v]) => `${k}=${JSON.stringify(v)}`).join(", ")})`;
+  let IG_SIG = null;
+  function igSignals() { // the first sample trial: P01's z-scored waves and what each representation's code computed for it (cached)
+    if (IG_SIG) return IG_SIG;
+    const P01 = REP && REP.items[REP.order[0]], S = P01 && P01.sample;
+    if (!S || S.kind !== "timeseries" || !S.stride) return null;
+    const trial = S.trials[0], fs = (1000 * S.stride) / (S.cols[1] - S.cols[0]), n = P01.dims_in[1];
+    const own = (kind) => { // the same trial's features of the first representation of that kind: [names, rows]
+      for (const id of REP.order) { const x = REP.items[id], q = x.sample; if (IG_KIND(x) === kind && q && q.trials[0] === trial) return { cols: q.cols, M: q.values[0] }; }
+      return null;
+    };
+    const spec = own("spec"), cov = own("cov"), win = own("dmd_win");
+    const K = cov ? Math.min(7, cov.M.length) : 0, links = [];
+    if (cov) for (let i = 0; i < K; i++) for (let j = i + 1; j < K; j++) links.push([i, j, cov.M[i][j]]);
+    const wp = win ? win.M[0].reduce((acc, v, k) => { const w = +String(win.cols[k]).split("@w")[1]; acc[w] = (acc[w] || 0) + v; return acc; }, []) : null;
+    const bpass = (() => { for (const id of REP.order) { const p = (REP.items[id].steps.find((x) => x.step === "BandPass") || {}).params; if (p) return p.band; } return null; })();
+    IG_SIG = { X: S.values[0], fs, n, trial, ch: S.rows[0], bars: spec && spec.M[0], bands: spec && spec.cols, cov: cov && cov.M, K, links, winPower: wp, bpass };
+    return IG_SIG;
+  }
+  function igWave(g, v, x, y, w, amp, cls = "ig-wave") { // a polyline of v over [x, x + w], centred on y
+    const mx = Math.max(...v.map(Math.abs)) || 1, k = Math.max(1, Math.floor(v.length / Math.max(30, w / 1.5)));
+    const pts = [];
+    for (let i = 0; i < v.length; i += k) pts.push(`${(x + (i / (v.length - 1)) * w).toFixed(1)},${(y - (v[i] / mx) * amp).toFixed(1)}`);
+    g.appendChild(s("polyline", { points: pts.join(" "), class: cls }));
+  }
+  function igDiagram(g, it, Z, x, y, w, hh) { // the mini-diagram of one representation in the box (x, y, w, hh)
+    const kind = IG_KIND(it), mid = y + hh / 2, arrow = (x1, x2, yy) => g.appendChild(s("path", { d: `M${x1},${yy} L${x2},${yy} M${x2 - 4},${yy - 3} L${x2},${yy} L${x2 - 4},${yy + 3}`, class: "ig-arrow" }));
+    const dmd = (it.steps.find((q) => q.step === "DynamicModeFeatures") || {}).params;
+    g.dataset.kind = kind || "";
+    if (kind === "flat") {
+      const lw = w * 0.28, rows = 3, rh = hh / (rows + 0.6);
+      for (let r = 0; r < rows; r++) igWave(g, Z.X[r], x, y + rh * (r + 0.8), lw, rh * 0.38);
+      arrow(x + lw + 4, x + lw + 20, mid);
+      const sx = x + lw + 26, sw = w - lw - 26, seg = sw / 4;
+      for (let r = 0; r < 3; r++) igWave(g, Z.X[r], sx + r * seg, mid, seg - 2, hh * 0.22, "ig-wave on");
+      g.appendChild(s("text", { x: sx + 3 * seg + seg / 2, y: mid + 4, class: "ig-tiny", "text-anchor": "middle" }, "… c29"));
+      for (let r = 0; r <= 3; r++) g.appendChild(s("line", { x1: sx + r * seg, x2: sx + r * seg, y1: mid - hh * 0.32, y2: mid + hh * 0.32, class: "ig-sep" }));
+      g.appendChild(s("text", { x: sx, y: y + hh - 1, class: "ig-tiny" }, `c1 t1 … c1 t${Z.n} · c2 t1 …`));
+    } else if (kind === "spec") {
+      const lw = w * 0.3;
+      igWave(g, Z.X[0], x, mid, lw, hh * 0.3);
+      g.appendChild(s("path", { d: `M${x},${mid + hh * 0.38} Q${x + lw / 2},${y - hh * 0.2} ${x + lw},${mid + hh * 0.38}`, class: "ig-hann" }));
+      arrow(x + lw + 4, x + lw + 20, mid);
+      const bx = x + lw + 28, bw = w - lw - 28, nb = Z.bars ? Z.bars.length : 6, gap = 3, cw = (bw - gap * (nb - 1)) / nb;
+      const lo = Math.min(...(Z.bars || [0])), hi = Math.max(...(Z.bars || [1])), base = y + hh - 11;
+      (Z.bars || new Array(nb).fill(1)).forEach((v, i) => {
+        const hgt = 6 + ((v - lo) / (hi - lo || 1)) * (hh - 24);
+        g.appendChild(s("rect", { x: bx + i * (cw + gap), y: base - hgt, width: cw, height: hgt, rx: 1.5, class: "ig-bar" }));
+        if (Z.bands) g.appendChild(s("text", { x: bx + i * (cw + gap) + cw / 2, y: y + hh, class: "ig-tiny", "text-anchor": "middle" }, String(Z.bands[i]).split("-")[0]));
+      });
+    } else if (kind === "cov" && Z.cov) {
+      const r0 = Math.min(hh / 2 - 3, w * 0.15), cx = x + r0 + 2, nodes = [], K = Z.K;
+      for (let i = 0; i < K; i++) { const a = (2 * Math.PI * i) / K - Math.PI / 2; nodes.push([cx + r0 * Math.cos(a), mid + r0 * Math.sin(a)]); }
+      const big = Math.max(...Z.links.map((q) => Math.abs(q[2]))) || 1, strong = [...Z.links].sort((a, b) => Math.abs(b[2]) - Math.abs(a[2])).slice(0, K + 2);
+      for (const [i, j, v] of strong) g.appendChild(s("line", { x1: nodes[i][0], y1: nodes[i][1], x2: nodes[j][0], y2: nodes[j][1], class: "ig-edge", style: `stroke-width:${(0.6 + 2.4 * Math.abs(v) / big).toFixed(2)}` }));
+      for (const [px, py] of nodes) g.appendChild(s("circle", { cx: px, cy: py, r: 3, class: "ig-node" }));
+      const mx = cx + r0 + 14, ms = Math.min(hh - 8, w * 0.24), c = ms / K, top = Math.max(...Z.cov.slice(0, K).flatMap((r) => r.slice(0, K).map(Math.abs))) || 1;
+      arrow(cx + r0 + 2, mx - 2, mid);
+      for (let i = 0; i < K; i++) for (let j = 0; j < K; j++) // the first channels' block of log(R^-½ C R^-½): the upper triangle is what the model receives
+        g.appendChild(s("rect", { x: mx + j * c, y: mid - ms / 2 + i * c, width: c - 0.5, height: c - 0.5, class: j >= i ? "ig-cell on" : "ig-cell", style: `opacity:${(0.15 + 0.85 * Math.abs(Z.cov[i][j]) / top).toFixed(2)}` }));
+      const px = mx + ms + 8, pw = x + w - px;
+      if (pw > 30) {
+        arrow(mx + ms + 1, px + 4, mid);
+        g.appendChild(s("path", { d: `M${px + 6},${mid + hh * 0.3} L${px + pw * 0.35},${mid - hh * 0.32} L${px + pw},${mid - hh * 0.32} L${px + pw * 0.7},${mid + hh * 0.3} Z`, class: "ig-plane" }));
+        g.appendChild(s("circle", { cx: px + pw * 0.52, cy: mid, r: 2.6, class: "ig-node" }));
+        g.appendChild(s("text", { x: px + pw * 0.52 + 5, y: mid + 4, class: "ig-tiny" }, "R"));
+      }
+    } else if (kind === "dmd_whole" || kind === "bp_dmd") {
+      let wx = x, ww = w, v = Z.X[0];
+      if (kind === "bp_dmd") {
+        const lw = w * 0.3, fw = Math.min(34, w * 0.14);
+        igWave(g, Z.X[0], x, mid, lw, hh * 0.3);
+        g.appendChild(s("path", { d: `M${x + lw + 6},${mid - hh * 0.36} L${x + lw + 6 + fw},${mid - hh * 0.14} L${x + lw + 6 + fw},${mid + hh * 0.14} L${x + lw + 6},${mid + hh * 0.36} Z`, class: "ig-filter" }));
+        if (Z.bpass) g.appendChild(s("text", { x: x + lw + 6 + fw / 2, y: y + hh, class: "ig-tiny", "text-anchor": "middle" }, `${Z.bpass.join("–")} Hz`));
+        wx = x + lw + fw + 14; ww = x + w - wx; // a drawing of a fast oscillation (the band-passed signal itself is not kept by the build)
+        v = Array.from({ length: 160 }, (_, i) => Math.sin(i * 1.15) * (0.45 + 0.55 * Math.sin((Math.PI * i) / 159)));
+      }
+      igWave(g, v, wx, mid + 5, ww, hh * 0.26, "ig-wave on");
+      const by = y + 4;
+      g.appendChild(s("path", { d: `M${wx},${by + 8} Q${wx},${by} ${wx + 8},${by} L${wx + ww / 2 - 6},${by} L${wx + ww / 2},${by - 4} L${wx + ww / 2 + 6},${by} L${wx + ww - 8},${by} Q${wx + ww},${by} ${wx + ww},${by + 8}`, class: "ig-brace" }));
+      if (dmd) g.appendChild(s("text", { x: wx + ww / 2, y: y + hh, class: "ig-tiny", "text-anchor": "middle" }, ww < 130 ? "DMD · λ" : `${Math.round((dmd.window_samples * 1000) / Z.fs)} ms · 1 DMD · λ`));
+      for (let k = 1; k <= 3; k++) { const ax = wx + (ww * k) / 4; arrow(ax - 7, ax + 7, by + 7); }
+    } else if (kind === "dmd_win") {
+      igWave(g, Z.X[0], x, mid + 6, w, hh * 0.24, "ig-wave on");
+      const nw = Math.floor((Z.n - dmd.window_samples) / dmd.step_samples) + 1, ww = (dmd.window_samples / Z.n) * w, st = (dmd.step_samples / Z.n) * w;
+      const wp = Z.winPower && Z.winPower.length === nw ? Z.winPower : null, top = wp ? Math.max(...wp) || 1 : 1;
+      for (let k = 0; k < nw; k++) g.appendChild(s("rect", { x: x + k * st, y: y + 2 + (k % 2) * 7, width: ww, height: 9, rx: 1.5, class: "ig-win", style: wp ? `fill-opacity:${(0.08 + 0.7 * wp[k] / top).toFixed(2)}` : null }));
+      g.appendChild(s("text", { x: x + w / 2, y: y + hh, class: "ig-tiny", "text-anchor": "middle" },
+        `${nw} × ${Math.round((dmd.window_samples * 1000) / Z.fs)} ms / ${Math.round((dmd.step_samples * 1000) / Z.fs)} ms`));
+    }
+  }
+  const wrapRaw = (text, max, lines) => (HARVEST ? [String(text)] : wrapLines(String(text), max, lines));
+  function repInfographic(where) {
+    if (!REP) return null;
+    const Z = igSignals(), ids = IG_ORDER().filter((id) => IG_KIND(REP.items[id]));
+    if (!Z || ids.length !== REP.order.length) return null;
+    const ui = keepUi({ sel: REP.order.includes(state.rep) ? state.rep : ids[0] });
+    const box = h("div", { class: "rep-ig", translate: "no", "data-where": where, "data-sel": ui.sel });
+    const host = h("div", { class: "chart-host" }), panel = h("div", { class: "ig-panel", "aria-live": "polite" });
+    let svgRef = null;
+    const mark = () => { // the chosen branch: its card and its route lit, the others dimmed
+      if (!svgRef) return;
+      svgRef.classList.add("has-sel");
+      for (const el of svgRef.querySelectorAll("[data-rep]")) { const on = el.dataset.rep === ui.sel; el.classList.toggle("ig-on", on); if (el.matches(".ig-card")) el.setAttribute("aria-pressed", String(on)); }
+      const link = svgRef.querySelector(`.ig-link[data-rep="${ui.sel}"]`);
+      if (link) link.parentNode.appendChild(link); // the chosen route on top of the others
+    };
+    const choose = (id) => {
+      ui.sel = id; box.dataset.sel = id;
+      mark();
+      panel.replaceChildren(...igPanel(id));
+      panel.dataset.rep = id; panel.style.setProperty("--c", repColor(id));
+    };
+    const draw = (W) => {
+      W = Math.max(300, W);
+      const wide = W >= 720, pad = 2, srcW = wide ? Math.min(250, W * 0.25) : W - 2 * pad;
+      const cardH = wide ? 92 : 132, gap = wide ? 12 : 12, spine = wide ? 0 : 14;
+      const ms = Math.round((Z.n * 1000) / Z.fs);
+      const qLines = wrapRaw(T("ig_q", Z.X.length), Math.floor((srcW - 24) / 6.6), 5), tLines = wrapRaw(T("ig_src_t"), Math.floor((srcW - 24) / 7.6), 2);
+      const dLines = wrapRaw(T("ig_src_dims", Z.X.length, ms, intL(Z.X.length * Z.n)), Math.floor((srcW - 24) / 6.4), 2);
+      const waveN = wide ? 9 : 6, waveH = wide ? 15 : 12;
+      const srcH = 14 + tLines.length * 17 + 6 + waveN * waveH + 18 + dLines.length * 15 + 8 + qLines.length * 15 + 10;
+      const cardsH = ids.length * cardH + (ids.length - 1) * gap;
+      const H = wide ? Math.max(srcH, cardsH) + 2 * pad : srcH + 22 + cardsH + 2 * pad;
+      const svg = s("svg", { width: W, height: H, viewBox: `0 0 ${W} ${H}`, class: "svg-chart ig-svg", role: "group", "aria-label": T("ig_title") });
+      const sx = pad, sy = wide ? pad + (H - 2 * pad - srcH) / 2 : pad;
+      // 1. the common origin: the clean trial, its real waves and the guiding question
+      const src = s("g", { class: "ig-src" });
+      src.appendChild(s("rect", { x: sx, y: sy, width: srcW, height: srcH, rx: 8, class: "ig-src-box" }));
+      let yy = sy + 14;
+      tLines.forEach((t) => { yy += 15; src.appendChild(s("text", { x: sx + 12, y: yy, class: "ig-src-t" }, t)); });
+      yy += 8;
+      for (let r = 0; r < waveN; r++) igWave(src, Z.X[Math.round((r * (Z.X.length - 1)) / (waveN - 1))], sx + 12, yy + waveH * (r + 0.5), srcW - 24, waveH * 0.42);
+      yy += waveN * waveH + 14;
+      { const t0 = REP.items[REP.order[0]].sample.cols[0]; src.appendChild(s("text", { x: sx + 12, y: yy - 2, class: "ig-tiny" }, `${Z.trial} · ${t0} → ${t0 + ms} ms`)); }
+      dLines.forEach((t) => { yy += 15; src.appendChild(s("text", { x: sx + 12, y: yy, class: "ig-src-d" }, t)); });
+      yy += 8;
+      qLines.forEach((t) => { yy += 15; src.appendChild(s("text", { x: sx + 12, y: yy, class: "ig-q" }, t)); });
+      svg.appendChild(src);
+      // 2. the six branches: a route from the origin to each card
+      const cx0 = wide ? sx + srcW + 64 : pad + spine + 12, cw = W - cx0 - pad, cy0 = wide ? pad + (H - 2 * pad - cardsH) / 2 : sy + srcH + 22;
+      const links = s("g", { class: "ig-links" }), cards = s("g", { class: "ig-cards" });
+      ids.forEach((id, i) => {
+        const it = REP.items[id], y = cy0 + i * (cardH + gap), cyM = y + cardH / 2, c = repColor(id);
+        const d = wide ? `M${sx + srcW},${sy + srcH / 2} C${sx + srcW + 40},${sy + srcH / 2} ${cx0 - 40},${cyM} ${cx0},${cyM}`
+          : `M${pad + spine},${sy + srcH} L${pad + spine},${cyM - 8} Q${pad + spine},${cyM} ${pad + spine + 8},${cyM} L${cx0},${cyM}`;
+        links.appendChild(s("path", { d, class: "ig-link", "data-rep": id, style: `--c:${c}` }));
+        const g = s("g", { class: "ig-card", "data-rep": id, tabindex: "0", role: "button", "aria-pressed": "false", style: `--c:${c}`,
+          "aria-label": `${id} · ${T(`ig_${id}_t`)} · ${intL(it.dims_out)} · ${T(`ig_${id}_cap`)}` });
+        g.appendChild(s("rect", { x: cx0, y, width: cw, height: cardH, rx: 8, class: "ig-card-box" }));
+        g.appendChild(s("rect", { x: cx0, y, width: 5, height: cardH, rx: 2, class: "ig-card-edge" }));
+        const chipW = 34, tx = cx0 + 14;
+        g.appendChild(s("rect", { x: tx, y: y + 10, width: chipW, height: 18, rx: 2, class: "ig-chip" }));
+        g.appendChild(s("text", { x: tx + chipW / 2, y: y + 23, class: "ig-chip-t", "text-anchor": "middle" }, id));
+        if (wide) {
+          const colA = Math.min(230, cw * 0.3), dw = Math.min(250, cw * 0.34), capX = tx + colA + dw + 22, capW = cx0 + cw - capX - 22;
+          wrapRaw(T(`ig_${id}_t`), Math.floor((colA - chipW - 10) / 7.2), 2).forEach((t, j) => g.appendChild(s("text", { x: tx + chipW + 8, y: y + 23 + j * 16, class: "ig-title" }, t)));
+          g.appendChild(s("text", { x: tx, y: y + cardH - 14, class: "ig-dims" }, intL(it.dims_out)));
+          g.appendChild(s("text", { x: tx + 8 + String(intL(it.dims_out)).length * 10.5, y: y + cardH - 14, class: "ig-tiny" }, T("ig_values")));
+          const dg = s("g", { class: "ig-diag" });
+          igDiagram(dg, it, Z, tx + colA + 6, y + 12, dw, cardH - 24);
+          g.appendChild(dg);
+          const cl = wrapRaw(T(`ig_${id}_cap`), Math.max(12, Math.floor(capW / 6.4)), 4);
+          cl.forEach((t, j) => g.appendChild(s("text", { x: capX, y: y + cardH / 2 - ((cl.length - 1) * 15) / 2 + 4 + j * 15, class: "ig-cap" }, t)));
+        } else {
+          const dimTxt = intL(it.dims_out), dimW = dimTxt.length * 9.5 + 22;
+          wrapRaw(T(`ig_${id}_t`), Math.floor((cw - chipW - 30 - dimW) / 7.2), 1).forEach((t) => g.appendChild(s("text", { x: tx + chipW + 8, y: y + 23, class: "ig-title" }, t)));
+          g.appendChild(s("text", { x: cx0 + cw - 22, y: y + 23, class: "ig-dims small", "text-anchor": "end" }, dimTxt));
+          const dw = Math.min(190, cw * 0.48), capX = tx + dw + 12, capW = cx0 + cw - capX - 10;
+          const dg = s("g", { class: "ig-diag" });
+          igDiagram(dg, it, Z, tx, y + 38, dw, cardH - 50);
+          g.appendChild(dg);
+          const cl = wrapRaw(T(`ig_${id}_cap`), Math.max(10, Math.floor(capW / 6.4)), 5);
+          cl.forEach((t, j) => g.appendChild(s("text", { x: capX, y: y + 50 + j * 14, class: "ig-cap" }, t)));
+        }
+        const pick1 = () => choose(id);
+        g.addEventListener("click", pick1);
+        g.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pick1(); } });
+        cards.appendChild(g);
+      });
+      svg.appendChild(links); svg.appendChild(cards);
+      svgRef = svg;
+      mark();
+      return svg;
+    };
+    mount(host, draw);
+    choose(ui.sel);
+    add(box, tn("p", { class: "ig-hint" }, T("ig_hint")), host,
+      add(h("div", { class: "ig-panel-wrap" }), add(h("div", { class: "sec-head ig-ph" }), tn("h4", {}, T("ig_panel_t")), helpBtn("rep_ig_panel")), panel),
+      tn("p", { class: "chart-caption" }, T("ig_caption", Z.trial, REP.items[REP.order[0]].sample.stride, Z.ch)));
+    return box;
+  }
+  function igPanel(id) {
+    const it = REP.items[id], M = igModel(it, (igSignals() || { fs: 1000 }).fs), A = it.metrics.accept_all, vs = it.metrics.vs_p01;
+    const bb = BB && BB.reps.includes(id) ? BB : null;
+    const hits = bb ? bb.seeds.map((sd) => bb.own[id][String(sd)].hits) : null, bf = bb ? bb.own[id][String(bb.seeds[0])].features : null;
+    const col = (cls, head, body) => add(h("div", { class: `ig-col ${cls}` }), tn("h5", {}, head), tn("p", {}, body));
+    const rows = [
+      [T("ig_res_pr"), T("ig_res_pr_how", it.blocks.length, it.seeds.length), statTxt(A), id === REP.order[0] ? T("ig_ref") : T("ig_vs", sgnL(vs.pp), sgnL(vs.ci[0]), sgnL(vs.ci[1]))],
+      [T("ig_res_bci"), T("ig_res_bci_how", hits ? hits.length : 0), hits ? `${hits.join(" · ")} / 100 (${pct(hits.reduce((a, b) => a + b, 0) / (100 * hits.length))})` : "—", bf ? T("ig_bci_dims", intL(bf)) : "—"],
+    ];
+    const tbl = add(h("table", { class: "ig-res-t" }), add(h("tbody"), rows.map((r) => add(h("tr"), r.map((c, j) => tn(j ? "td" : "th", j ? {} : { scope: "row" }, c))))));
+    return [
+      add(h("div", { class: "ig-head" }), tn("span", { class: "rep-chip big", style: `--c:${repColor(id)}` }, id), tn("b", {}, repName(id)),
+        tn("span", { class: "ig-dimline" }, `${M.dims ? M.dims[0] : "?"} = ${intL(it.dims_out)}`)),
+      add(h("p", { class: "ig-one" }), tn("b", {}, `${T("ig_one_h")} `), tn("span", {}, T(`ig_${id}_one`))),
+      add(h("div", { class: "ig-gl" }), col("gain", `＋ ${T("ig_gain_h")}`, T(`ig_${id}_gain`)), col("loss", `− ${T("ig_loss_h")}`, T(`ig_${id}_loss`))),
+      add(h("div", { class: "ig-f" }), tn("h5", {}, T("ig_formula_h")),
+        add(h("ul", { class: "ig-math" }), M.lines.map((l) => tn("li", {}, l))),
+        add(h("div", { class: "ig-calls" }), it.steps.map((st) => tn("code", {}, igCall(st)))),
+        tn("p", { class: "legend small" }, T("ig_src_code", REP.campaign.commit, REP.campaign.record))),
+      add(h("div", { class: "ig-res" }), add(h("div", { class: "sec-head" }), tn("h5", {}, T("ig_res_h")), helpBtn("rep_ig_res")), tbl,
+        tn("p", { class: "legend small" }, T("ig_res_note"))),
+      add(h("div", { class: "elem-go" }),
+        btn(esc(T("ig_go_cmp")), openCmp, "btn btn-small btn-accent", { "data-ig-cmp": "1" }),
+        btn(esc(T("ig_go_rep", id)), () => openRep(id), "btn btn-small", { "data-ig-rep": id })),
+    ];
+  }
+
   // ---- media of a step or a tab (content.toml [[media]])
-  const mediaFor = (target) => (D.media || []).filter((m) => m.targets.includes(target));
+  const mediaFor =(target) => (D.media || []).filter((m) => m.targets.includes(target));
   function mediaBlock(m) {
     const fig = h("figure", { class: "media", "data-kind": "media", "data-media": m.id, translate: "no" });
     if (m.kind === "video") fig.appendChild(h("video", { src: m.src, autoplay: "", loop: "", muted: "", playsinline: "", preload: "metadata", "aria-label": pick(m.caption) }));
@@ -4597,6 +4857,7 @@
       tn("p", {}, repBody(id))));
     if (!isBattery()) box.appendChild(add(h("div", { class: "bat-tag", role: "note", translate: "no" }), tn("span", {}, T("p10_p01_note")), goStep("t3", T("p10_go_t3"))));
     { const cn = campaignNote("p10"); if (cn) box.appendChild(cn); } // CHG-0030
+    { const ig = repInfographic("p10"); if (ig) box.appendChild(rvSection(T("ig_title"), "rep_ig", [ig])); } // CHG-0044
     box.appendChild(rvSection(T("sec_input"), "rep_input", [tn("p", {}, T("input_body", it.dims_in[0], it.dims_in[1], intL(it.fitted_on.n), intL(it.n_test)))]));
     box.appendChild(rvSection(T("sec_steps"), "rep_steps", stepsList(it)));
     { const wa = windowAnim(); if (wa) box.appendChild(rvSection(T("win_title"), "win_anim", [wa])); }
@@ -4855,7 +5116,7 @@
   // an SVG gets a small ✦ on the top-right corner of its box (its first <rect>, read from its attributes, so it also works
   // while the figure is hidden), and its figure gets the label «✦ interactive figure» above its top-right corner.
   const AFF_HTML = ".rep-card, tr.cmp-row, tr.acc-row, .prep-st, .chip, .chain-step, .sc, .bt-day, button.bt-head, details > summary";
-  const AFF_SVG = ".fblock, .node, .snode, .cev.haswin, .hday, .hcard-head, .apart";
+  const AFF_SVG = ".fblock, .node, .snode, .cev.haswin, .hday, .hcard-head, .apart, .ig-card";
   const AFF_TAG_SVG = "aff_svg";
   const affTag = (key) => add(tn("div", { class: "aff-tag", "data-k": key, "aria-hidden": "true" }), tn("b", {}, "✦"), tn("span", {}, ` ${T(key)}`));
   function affPin(g) {
@@ -5002,7 +5263,7 @@
       }
     }
     const hoverAll = (root, after) => { // tooltips are built on hover: visit them (harvest and language passes)
-      for (const el of $$("svg g, svg rect, svg circle, svg path", root).slice(0, 500)) {
+      for (const el of $$("svg g, svg rect, svg circle, svg path", root).filter((x) => !x.closest(".ig-svg")).slice(0, 500)) { // CHG-0044: the plate has no tooltips
         const r = el.getBoundingClientRect();
         el.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 }));
         if (after && !tip.hidden) after();
@@ -5115,6 +5376,52 @@
           expect(wa.dataset.window === "1" && $(".win-box.moving", wa).getAttribute("x") !== x0, `${where}: the P17 window moves one step`);
         }
       }
+      overview(); flush();
+    }
+    // CHG-0044: the plate of the six representations (tab and step p10): branches, diagrams, dimensions, panel, buttons
+    if (REP) {
+      const rep0 = state.rep;
+      for (const id of REP.order) {
+        const M = igModel(REP.items[id], 1000);
+        expect(!!IG_KIND(REP.items[id]) && !!M.dims && M.dims[1] === REP.items[id].dims_out, `infographic: ${id}: ${M.dims && M.dims[0]} from the run's parameters = ${REP.items[id].dims_out}`);
+      }
+      const Z = igSignals();
+      { const p17 = REP.items.P17 && (REP.items.P17.steps.find((x) => x.step === "DynamicModeFeatures") || {}).params;
+        expect(!!Z && Z.fs === 1000 && Z.n === REP.items[REP.order[0]].dims_in[1] && !!Z.bars && Z.bars.length === Z.bands.length && Z.bars.every(Number.isFinite)
+          && !!Z.cov && Z.cov.length === REP.items[REP.order[0]].dims_in[0] && Z.links.length === (Z.K * (Z.K - 1)) / 2
+          && (!p17 || (Z.winPower && Z.winPower.length === Math.floor((Z.n - p17.window_samples) / p17.step_samples) + 1 && Z.winPower.every(Number.isFinite))),
+        "infographic: the diagrams read the same sample trial's P06 band powers, P11 matrix and P17 window powers"); }
+      for (const where of ["tab", "p10"]) {
+        if (where === "tab") openElem("representaciones", false); else selectStep(BAT_STEP);
+        flush(); affFlush();
+        const ig = $(`${where === "tab" ? "#elem-panel" : "#detail"} .rep-ig`), cards = ig ? $$(".ig-card", ig) : [];
+        const bad = cards.filter((c, i) => !(c.dataset.rep === IG_ORDER()[i] && !!$(".ig-diag", c).dataset.kind && $(".ig-diag", c).children.length > 2 && !!$(".aff-pin", c)))
+          .map((c) => `${c.dataset.rep}:${$(".ig-diag", c).dataset.kind}/${$(".ig-diag", c).children.length}/${!!$(".aff-pin", c)}`);
+        expect(!!ig && cards.length === REP.order.length && $$(".ig-link", ig).length === REP.order.length && !!$(".ig-src .ig-q", ig) && !bad.length
+          && !!$(".aff-tag", ig), `${where}: infographic: the origin, six branches with their diagram, route, ✦ and label ${bad.join(" ")}`);
+        if (!ig) continue;
+        for (const id of REP.order) {
+          const c = $(`.ig-card[data-rep="${id}"]`, ig), it = REP.items[id];
+          c.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+          const P = $(".ig-panel", ig), res = $(".ig-res-t", P) ? $(".ig-res-t", P).textContent : "";
+          expect(ig.dataset.sel === id && c.classList.contains("ig-on") && c.getAttribute("aria-pressed") === "true" && $$(".ig-card.ig-on", ig).length === 1
+            && !!$(`.ig-link.ig-on[data-rep="${id}"]`, ig) && P.dataset.rep === id && $$(".ig-calls code", P).length === it.steps.length
+            && $$(".ig-calls code", P).every((k, j) => k.textContent === igCall(it.steps[j])) && res.includes(statTxt(it.metrics.accept_all))
+            && (!BB || !BB.reps.includes(id) || res.includes(`${BB.seeds.map((sd) => BB.own[id][String(sd)].hits).join(" · ")} / 100`))
+            && !!$("[data-ig-cmp]", P) && !!$(`[data-ig-rep="${id}"]`, P) && !!$(".ig-gl .gain p", P).textContent && !!$(".ig-gl .loss p", P).textContent,
+            `${where}: infographic: ${id} chosen: its route lit, the panel with its steps, formula, Pressing and BCI III results`);
+        }
+        $(`.ig-card[data-rep="${REP.order[1]}"]`, ig).dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+        expect(ig.dataset.sel === REP.order[1], `${where}: infographic: Enter chooses a branch`);
+      }
+      openElem("representaciones", false); flush();
+      { const id = REP.order[3], ig = $("#elem-panel .rep-ig");
+        $(`.ig-card[data-rep="${id}"]`, ig).dispatchEvent(new MouseEvent("click", { bubbles: true })); $(`[data-ig-rep="${id}"]`, ig).click(); flush();
+        expect(state.step === BAT_STEP && state.rep === id && $("#detail").dataset.rep === id, "infographic: «activate» opens step p10 with that representation"); }
+      openElem("representaciones", false); flush();
+      $("#elem-panel .rep-ig [data-ig-cmp]").click(); flush();
+      expect(state.view === "cmp", "infographic: the comparison button opens the comparison");
+      state.rep = rep0;
       overview(); flush();
     }
     for (const m of D.media || []) for (const tg of m.targets) {

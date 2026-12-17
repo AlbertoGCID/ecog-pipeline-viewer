@@ -1377,3 +1377,80 @@ tr.is-clickable:is(:hover, :focus-visible) > td:last-child::after { color: var(-
 .aff-key::after { content: "\2726"; position: absolute; top: 2px; right: 4px; font-size: .6rem; line-height: 1; color: var(--aff-ink); }
 @media print { .aff-tag, .aff-legend, .aff-pin, .is-clickable::after, tr.is-clickable > td:last-child::after { display: none !important; } }
 @media (forced-colors: active) { .is-clickable:not(tr), .aff-key { border: 1px solid ButtonText; } .aff-pin { fill: ButtonText; } }
+/* CHG-0044: the plate of the six representations (tab «Representaciones» and step p10) */
+.rep-ig { margin: .4rem 0 .6rem; }
+.rep-ig .ig-hint { margin: 0 0 .35rem; color: var(--muted); font-style: italic; font-family: var(--serif); }
+.ig-svg { display: block; overflow: visible; }
+.ig-svg text { font-family: var(--sans); }
+.ig-src-box { fill: var(--surface-2); stroke: var(--line); stroke-width: 1.2; }
+.ig-src-t { fill: var(--text); font: 700 14px var(--serif) !important; }
+.ig-src-d { fill: var(--text); font: 600 12px var(--mono) !important; }
+.ig-q { fill: var(--text); font: italic 12.5px var(--serif) !important; }
+.ig-wave { fill: none; stroke: var(--muted); stroke-width: 1; stroke-linejoin: round; }
+.ig-wave.on { stroke: var(--c, var(--accent)); stroke-width: 1.2; }
+.ig-tiny { fill: var(--muted); font: 9.5px var(--mono) !important; }
+.ig-link { fill: none; stroke: var(--line); stroke-width: 1.6; transition: stroke .2s, stroke-width .2s, opacity .2s; }
+.ig-svg.has-sel .ig-link:not(.ig-on) { opacity: .55; }
+.ig-link.ig-on { stroke: var(--c); stroke-width: 3; stroke-dasharray: 7 4; animation: ig-flow 1.2s linear infinite; }
+@keyframes ig-flow { to { stroke-dashoffset: -22; } }
+@media (prefers-reduced-motion: reduce) { .ig-link.ig-on { animation: none; } }
+.ig-card { cursor: pointer; transition: opacity .2s; }
+.ig-card:focus { outline: none; }
+.ig-card-box { fill: var(--surface); stroke: var(--line); stroke-width: 1.2; transition: stroke .2s, stroke-width .2s; }
+.ig-card-edge { fill: var(--c); }
+.ig-card:is(:hover, :focus-visible) .ig-card-box { stroke: var(--c); }
+.ig-card:focus-visible .ig-card-box { stroke-width: 2.6; }
+.ig-card.ig-on .ig-card-box { stroke: var(--c); stroke-width: 2.4; fill: color-mix(in srgb, var(--c) 7%, var(--surface)); }
+.ig-svg.has-sel .ig-card:not(.ig-on) { opacity: .62; }
+.ig-svg.has-sel .ig-card:not(.ig-on):is(:hover, :focus-visible) { opacity: 1; }
+.ig-chip { fill: color-mix(in srgb, var(--c) 80%, #231b15); }
+.ig-chip-t { fill: #fff8ee; font: 700 11.5px var(--mono) !important; }
+.ig-title { fill: var(--text); font: 700 13px var(--sans); }
+.ig-dims { fill: var(--text); font: 700 17px var(--mono) !important; }
+.ig-dims.small { font-size: 14px !important; }
+.ig-cap { fill: var(--muted); font: italic 12px var(--serif) !important; }
+.ig-arrow { fill: none; stroke: var(--muted); stroke-width: 1.2; }
+.ig-sep { stroke: var(--line); stroke-width: 1; }
+.ig-hann { fill: none; stroke: var(--c); stroke-width: 1.1; stroke-dasharray: 3 2; }
+.ig-bar { fill: var(--c); }
+.ig-edge { stroke: var(--c); opacity: .7; }
+.ig-node { fill: var(--c); stroke: var(--surface); stroke-width: 1; }
+.ig-cell { fill: var(--muted); }
+.ig-cell.on { fill: var(--c); }
+.ig-plane { fill: color-mix(in srgb, var(--c) 14%, transparent); stroke: var(--c); stroke-width: 1; }
+.ig-brace { fill: none; stroke: var(--c); stroke-width: 1.3; }
+.ig-win { fill: var(--c); fill-opacity: .16; stroke: var(--c); stroke-width: .9; }
+.ig-filter { fill: color-mix(in srgb, var(--c) 18%, transparent); stroke: var(--c); stroke-width: 1.2; }
+.ig-panel-wrap { border: 1px solid var(--line); border-radius: 8px; background: var(--surface); padding: .7rem .9rem .8rem; margin-top: .5rem; }
+.ig-ph { margin: 0 0 .3rem; }
+.ig-ph h4 { margin: 0; font-family: var(--serif); }
+.ig-panel { border-left: 4px solid var(--c, var(--accent)); padding-left: .75rem; }
+.ig-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: .5rem; margin-bottom: .35rem; }
+.ig-dimline { font-family: var(--mono); color: var(--muted); font-size: .85rem; }
+.ig-one { margin: .25rem 0 .55rem; }
+.ig-gl { display: grid; grid-template-columns: 1fr 1fr; gap: .6rem; margin-bottom: .6rem; }
+.ig-col { border: 1px solid var(--line); border-radius: 6px; padding: .45rem .6rem; }
+.ig-col h5 { margin: 0 0 .2rem; font-size: .85rem; }
+.ig-col p { margin: 0; }
+.ig-col.gain { background: var(--good-soft); } .ig-col.gain h5 { color: var(--good); }
+.ig-col.loss { background: var(--bad-soft); } .ig-col.loss h5 { color: var(--bad); }
+.ig-f h5, .ig-res h5 { margin: .3rem 0 .25rem; font-size: .85rem; }
+.ig-math { margin: 0 0 .35rem; padding-left: 1.1rem; font-family: var(--mono); font-size: .8rem; }
+.ig-math li { overflow-wrap: anywhere; }
+.ig-calls { display: flex; flex-direction: column; gap: .2rem; }
+.ig-calls code { background: var(--code-bg); border-radius: 4px; padding: .15rem .35rem; font-size: .74rem; overflow-wrap: anywhere; white-space: normal; }
+.ig-res .sec-head { display: flex; align-items: center; gap: .4rem; }
+.ig-res-t { border-collapse: collapse; width: 100%; font-size: .84rem; }
+.ig-res-t th, .ig-res-t td { border-top: 1px solid var(--line); padding: .3rem .4rem; text-align: left; vertical-align: top; }
+.ig-res-t td:nth-child(3) { font-family: var(--mono); white-space: nowrap; }
+@media (max-width: 640px) {
+  .ig-gl { grid-template-columns: 1fr; }
+  .ig-res-t, .ig-res-t tbody, .ig-res-t tr, .ig-res-t th, .ig-res-t td { display: block; width: auto; }
+  .ig-res-t td { border-top: 0; padding-top: 0; }
+  .ig-res-t td:nth-child(3) { white-space: normal; }
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .ig-chip { fill: var(--c); } :root:not([data-theme="light"]) .ig-chip-t { fill: #171310; } }
+:root[data-theme="dark"] .ig-chip { fill: var(--c); }
+:root[data-theme="dark"] .ig-chip-t { fill: #171310; }
+@media print { .ig-link.ig-on { animation: none; } .ig-svg.has-sel .ig-card, .ig-svg.has-sel .ig-link { opacity: 1; } }
+@media (forced-colors: active) { .ig-card-box, .ig-src-box { stroke: CanvasText; } .ig-card.ig-on .ig-card-box { stroke: Highlight; } .ig-link.ig-on { stroke: Highlight; } }
