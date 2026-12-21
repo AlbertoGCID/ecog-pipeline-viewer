@@ -2214,6 +2214,7 @@
     if (D.plate && D.plate.hotspots) { const tag = affTag("aff_plate"); tag.classList.add("aff-plate"); sec.appendChild(tag); }
     sec.appendChild(tn("p", { class: "hs-hint" }, T("hs_hint")));
     sec.appendChild(add(tn("p", { class: "aff-legend" }), tn("span", { class: "aff-key", "aria-hidden": "true" }, T("aff_key")), tn("span", {}, ` ${T("aff_legend")}`)));
+    if (PR) sec.appendChild(prHomeCard()); // CHG-0047
     if (state.hs && $("#hs-modal")) openHs(state.hs, hsReturn); // a language change redraws the open card
   }
 
@@ -2945,8 +2946,9 @@
   }
   // CHG-0031: the views of the synthesis mode besides the elements: the comparison, the baseline length and the 21 runs
   const BL = D.baseline || null, CP = D.campaigns || null;
-  const VIEWS = [...(REP ? ["cmp"] : []), ...(BL ? ["baseline"] : []), ...(CP ? ["campaigns"] : [])];
-  const viewTitle = (v) => (v === "cmp" ? T("cmp_title") : v === "baseline" ? T("lb_title") : T("cp_title", CP ? CP.n_runs : ""));
+  const PR = D.pressing_results || null, PR_VIEW = "pressing-results"; // CHG-0047
+  const VIEWS = [...(REP ? ["cmp"] : []), ...(PR ? [PR_VIEW] : []), ...(BL ? ["baseline"] : []), ...(CP ? ["campaigns"] : [])];
+  const viewTitle = (v) => (v === "cmp" ? T("cmp_title") : v === PR_VIEW ? T("pr_title") : v === "baseline" ? T("lb_title") : T("cp_title", CP ? CP.n_runs : ""));
   // ------------------------------------------------------------------ CHG-0028: one navigation bar, a linear walk-through, cross-links
   // Two modes in one bar: 1. the walk-through of the pipeline (home and the five blocks) and 2. the synthesis (the five
   // elements of the study and the comparison). Each level's active tab merges with the level below it: the mode with
@@ -2990,6 +2992,7 @@
       if (D.elements) ELEMS.forEach((id, i) => tabs.appendChild(tabBtn({ class: "nav-tab elem-tab", "data-tab": id, "data-elem": id, id: `elem-tab-${id}`, "aria-controls": "elem-panel" },
         [num(i + 1), tn("span", {}, T(`el_tab_${ekey(id)}`))], state.elem === id, () => openElem(id, false))));
       if (REP && filterOn()) tabs.appendChild(tabBtn({ class: "nav-tab", "data-tab": "cmp" }, [tn("span", {}, T("nav_cmp"))], state.view === "cmp", openCmp));
+      if (PR) tabs.appendChild(tabBtn({ class: "nav-tab", "data-tab": PR_VIEW }, [tn("span", {}, T("nav_pr"))], state.view === PR_VIEW, () => openPr())); // CHG-0047
       if (BL) tabs.appendChild(tabBtn({ class: "nav-tab", "data-tab": "baseline" }, [tn("span", {}, T("nav_baseline"))], state.view === "baseline", () => openView("baseline")));
       if (CP) tabs.appendChild(tabBtn({ class: "nav-tab", "data-tab": "campaigns" }, [tn("span", {}, T("nav_campaigns", CP.n_runs))], state.view === "campaigns", () => openView("campaigns")));
     }
@@ -3243,7 +3246,7 @@
     sec.innerHTML = "";
     if (sec.hidden) return;
     sec.dataset.view = state.view;
-    if (state.view === "cmp") renderCmp(sec); else if (state.view === "baseline") renderBaseline(sec); else renderCampaigns(sec);
+    if (state.view === "cmp") renderCmp(sec); else if (state.view === PR_VIEW) renderPr(sec); else if (state.view === "baseline") renderBaseline(sec); else renderCampaigns(sec);
     add(sec, tourBar()); // the last page of the walk-through
   }
   function renderCmp(sec) {
@@ -3579,6 +3582,524 @@
     render(); window.scrollTo(0, 0);
   }
   function syGo(b) { state.sb = SY_PAGES.includes(b) ? b : "home"; render(); if (!window.__selftest) window.scrollTo(0, 0); }
+  // ------------------------------------------------------------------ CHG-0047 / DEC-0118: Pressing · results before the button release
+  // A view of its own on ds006890 (#v=pressing-results). Reviewed aggregates only (D.pressing_results, checked by the
+  // generator against pinned tables and verbatim quotes of the reports); no record, report or commit identifier is shown
+  // here (DEC-0118 D3). Every block carries explicit epistemic labels (icon + word + border, never colour alone):
+  // evidence, pending hypothesis, limitation. The global representation and seed do not apply: the view dims them.
+  const PR_ICON = { ev: "■", hy: "◇", lim: "▲" };
+  const PR_KW = { // language-neutral search terms; the words of each language come from content.toml (pr_kw_bN)
+    1: "0 ms [−500, 0) [−250, 0) 45 4773 4.773 4,773 3461 3.461 3,461 macaca fuscata",
+    2: "d250 d = l − r l−r l-r −5,11 -5.11 µv ch11 ch26 ch27",
+    3: "0,771 0.771 0,701 0.701 61,97 61.97 69,77 69.77 +7,80 7.80",
+    4: "70,04 70.04 67,67 67.67 65,1 65.1 60,8 60.8 p01-n p22 pca d14 ga bde rs 67,93 67.93 66,88 66.88 66,01 66.01 64,88 64.88 70,93 70.93 69,29 69.29",
+    5: "q1 q2 q3 q4 95,4 95.4 92,6 92.6 433 338 1677 1784 2424 1037",
+    6: "33,98 33.98 17,92 17.92 −2,37 -2.37 80,22 80.22 +7,681 7.681 spearman 0,250 0.250 −0,237 ih",
+    7: "34 2899 2.899 2,899 0,78 0.78 yang doi",
+  };
+  const prTag = (k, key) => add(tn("span", { class: `pr-tag pr-${k}`, "data-k": key || `pr_tag_${k}` }), tn("span", { class: "pr-ico", "aria-hidden": "true" }, PR_ICON[k]), tn("span", {}, T(key || `pr_tag_${k}`)));
+  const prBox = (k, kids, cls = "", tagKey) => add(h("div", { class: `pr-box pr-${k} ${cls}`.trim(), role: "note", translate: "no", "data-pr-kind": k }), prTag(k, tagKey), kids);
+  const prP = (text, cls) => tn("p", cls ? { class: cls } : {}, text);
+  const prPct = (v, d = 2) => `${numL(v, d)} %`;
+  const prTech = (kids) => add(h("details", { class: "pr-tech", translate: "no" }), tn("summary", {}, T("pr_tech")), add(h("div", { class: "pr-tech-in" }), kids));
+  const prFig = (draw, cls = "") => { const f = h("div", { class: `pr-fig ${cls}`.trim() }); mount(f, draw); return f; };
+  function prText(x, y, lines, attrs = {}, lh = 13) { // a text of one or more lines (already wrapped)
+    const t = s("text", { x, y, ...attrs });
+    lines.forEach((ln, i) => t.appendChild(s("tspan", { x, dy: i ? lh : 0 }, ln)));
+    return t;
+  }
+  const prWrap = (text, px, lines = 3) => wrapLines(String(text), Math.max(6, Math.floor(px / 6.4)), lines);
+  const prSvg = (w, hh, label, cls = "") => s("svg", { width: w, height: hh, viewBox: `0 0 ${w} ${hh}`, class: `svg-chart pr-svg ${cls}`.trim(), role: "img", "aria-label": label });
+  const prTipOn = (g, title, rows) => { const f = (ev) => showTip(ev, title, rows); g.addEventListener("pointermove", f); g.addEventListener("focus", f); g.addEventListener("pointerleave", hideTip); g.addEventListener("blur", hideTip); };
+
+  function prEnter() { // the way back, and block 5 always starts with every trial
+    state.prFrom = writeHash.last || null;
+    state.prPop = "all"; state.prBtn = "left";
+  }
+  function openPr(section) {
+    openView(PR_VIEW);
+    if (section) prGo(section);
+  }
+  function prGo(n) {
+    const el = $(`#pr-b${n}`);
+    if (!el) return;
+    if (!window.__selftest && el.scrollIntoView) el.scrollIntoView({ block: "start" });
+    try { el.focus({ preventScroll: true }); } catch (e) { /* old browsers */ }
+  }
+  function prBack() { // to the exact page the reader came from, in the current language
+    const f = state.prFrom;
+    state.prFrom = null;
+    if (!f) { overview(); return; }
+    const p = new URLSearchParams(f);
+    p.set("lang", LANG);
+    readHash(p.toString());
+    render();
+    window.scrollTo(0, 0);
+  }
+  function prApplyMode(sec) {
+    const tech = (state.prMode || "quick") === "tech";
+    sec.classList.toggle("pr-tech-mode", tech);
+    $$("details.pr-tech", sec).forEach((d) => { d.open = tech; });
+    $$("[data-pr-mode]", sec).forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.prMode === (tech ? "tech" : "quick"))));
+  }
+  // printing: every technical detail open, then back to the chosen reading mode
+  window.addEventListener("beforeprint", () => { if (state.view === PR_VIEW) $$("#rep-view details").forEach((d) => { d.open = true; }); });
+  window.addEventListener("afterprint", () => { if (state.view === PR_VIEW) prApplyMode($("#rep-view")); });
+
+  function renderPr(sec) {
+    const Dd = PR.design;
+    const back = btn("", prBack, "btn btn-small pr-back", { "data-pr": "back" });
+    back.textContent = T(state.prFrom ? "pr_back" : "pr_back_home");
+    const modeBtn = (m) => { const b = btn("", () => { state.prMode = m; prApplyMode(sec); }, "btn btn-small pr-mode", { "data-pr-mode": m, "aria-pressed": "false" }); b.textContent = T(`pr_mode_${m}`); return b; };
+    const print = btn("", () => window.print(), "btn btn-small", { "data-pr": "print" });
+    print.textContent = T("pr_print");
+    sec.appendChild(add(h("div", { class: "sec-head pr-head" }), tn("h2", {}, T("pr_title")), helpBtn("pr"), back));
+    sec.appendChild(prP(T("pr_lead"), "summary"));
+    sec.appendChild(add(h("div", { class: "pr-tools", translate: "no" }),
+      add(h("div", { class: "pr-modes", role: "group", "aria-label": T("pr_mode_label") }), tn("span", { class: "pr-tl" }, T("pr_mode_label")), modeBtn("quick"), modeBtn("tech")), print, helpBtn("pr_modes")));
+    sec.appendChild(prBox("lim", prP(T("pr_banner", Dd.sessions)), "pr-banner"));
+    const N = [1, 2, 3, 4, 5, 6, 7];
+    const sel = h("select", { id: "pr-toc-select", on: { change: (e) => { if (e.target.value) prGo(+e.target.value); } } });
+    sel.appendChild(tn("option", { value: "" }, T("pr_toc_go")));
+    N.forEach((n) => sel.appendChild(tn("option", { value: String(n) }, `${n} · ${T(`pr_b${n}_t`)}`)));
+    const toc = add(h("nav", { class: "pr-toc", "aria-label": T("pr_toc"), translate: "no" }), tn("div", { class: "pr-toc-h" }, T("pr_toc")),
+      add(h("ul"), N.map((n) => { const b = btn("", () => prGo(n), "pr-toc-a", { "data-pr-go": String(n) }); b.textContent = `${n} · ${T(`pr_b${n}_t`)}`; return add(h("li"), b); })),
+      add(tn("label", { class: "pr-toc-m" }), tn("span", { class: "pr-tl" }, T("pr_toc")), sel));
+    const body = add(h("div", { class: "pr-body" }), [prB1, prB2, prB3, prB4, prB5, prB6, prB7].map((f, i) => prSec(i + 1, f())));
+    sec.appendChild(add(h("div", { class: "pr-layout" }), toc, body));
+    prApplyMode(sec);
+  }
+  function prSec(n, kids) {
+    return add(h("section", { class: "pr-sec", id: `pr-b${n}`, tabindex: "-1", "data-pr-sec": String(n), translate: "no" }),
+      add(h("div", { class: "sec-head" }), tn("h3", {}, `${n} · ${T(`pr_b${n}_t`)}`), helpBtn(`pr_b${n}`)), kids);
+  }
+
+  // ---- 1. question, task and time
+  function prB1() {
+    const Dd = PR.design;
+    return [
+      prBox("ev", prP(T("pr_b1_lead", Dd.species, Dd.contacts, Dd.sessions, intL(Dd.trials), Dd.initial_sessions, Dd.blocks, Dd.sessions_per_block, intL(Dd.test_trials), intL(Dd.test_left), intL(Dd.test_right)))),
+      elFacts([[intL(Dd.sessions), T("pr_f_sessions")], [intL(Dd.trials), T("pr_f_trials")], [intL(Dd.test_trials), T("pr_f_eval", intL(Dd.test_left), intL(Dd.test_right))], [String(Dd.contacts), T("pr_f_contacts")]]),
+      prFig(prTimeline), prFig(prChrono), prP(T("pr_ch_note"), "legend small"),
+      prBox("lim", prP(T("pr_b1_lim"))),
+    ];
+  }
+  function prTimeline(W) {
+    const w = Math.min(W, 760), H = 118, X = scale(-500, 90, 12, w - 12), y0 = 30, y1 = 62;
+    const svg = prSvg(w, H, T("pr_tl_aria"), "pr-tl");
+    svg.appendChild(s("rect", { x: X(-500), y: y0, width: X(-250) - X(-500), height: y1 - y0, class: "pr-tl-e" }));
+    svg.appendChild(s("rect", { x: X(-250), y: y0, width: X(0) - X(-250), height: y1 - y0, class: "pr-tl-t" }));
+    const ax = X(0), aw = X(90) - X(0);
+    const clip = s("clipPath", { id: "pr-after-clip" }); clip.appendChild(s("rect", { x: ax, y: y0, width: aw, height: y1 - y0 })); svg.appendChild(clip);
+    svg.appendChild(s("rect", { x: ax, y: y0, width: aw, height: y1 - y0, class: "pr-tl-after" }));
+    const hatch = s("g", { "clip-path": "url(#pr-after-clip)" });
+    for (let k = 0, hh = y1 - y0; k < aw + hh; k += 7) { const xa = Math.min(ax + k, ax + aw), xb = Math.max(ax + k - hh, ax); hatch.appendChild(s("line", { x1: xa, y1: y0 + (ax + k - xa), x2: xb, y2: y1 - (xb - (ax + k - hh)), class: "pr-hatch" })); }
+    svg.appendChild(hatch);
+    svg.appendChild(s("line", { x1: X(-500), x2: X(90), y1: y1, y2: y1, class: "pr-axis" }));
+    [-500, -250, 0].forEach((v) => { svg.appendChild(s("line", { x1: X(v), x2: X(v), y1: y1, y2: y1 + 5, class: "pr-axis" })); svg.appendChild(s("text", { x: X(v), y: y1 + 17, class: "tick", "text-anchor": v === -500 ? "start" : "middle" }, v === 0 ? "0" : `−${-v}`)); });
+    svg.appendChild(prText((X(-500) + X(-250)) / 2, y0 - 8, prWrap(T("pr_tl_early"), X(-250) - X(-500), 1), { class: "pr-lbl", "text-anchor": "middle" }));
+    const late = prWrap(T("pr_tl_late"), X(0) - X(-250), 2);
+    svg.appendChild(prText((X(-250) + X(0)) / 2, y0 - 8 - (late.length - 1) * 12, late, { class: "pr-lbl pr-lbl-b", "text-anchor": "middle" }, 12));
+    svg.appendChild(s("circle", { cx: ax, cy: y1, r: 6, class: "pr-zero" }));
+    svg.appendChild(prText(w - 12, y1 + 36, prWrap(T("pr_tl_zero"), w * 0.9, 2), { class: "pr-lbl", "text-anchor": "end" }));
+    return svg;
+  }
+  function prChrono(W) {
+    const Dd = PR.design, w = Math.min(W, 760), H = 104, X = scale(0, Dd.sessions, 0, w), y0 = 30, y1 = 58;
+    const svg = prSvg(w, H, T("pr_ch_aria", Dd.initial_sessions, Dd.blocks, Dd.sessions_per_block, intL(Dd.test_trials)), "pr-ch");
+    const iw = X(Dd.initial_sessions);
+    svg.appendChild(s("rect", { x: 0, y: y0, width: iw - 2, height: y1 - y0, rx: 3, class: "pr-ch-init" }));
+    const il = prWrap(T("pr_ch_init", Dd.initial_sessions), iw, 2);
+    svg.appendChild(prText(iw / 2, y0 - 8 - (il.length - 1) * 12, il, { class: "pr-lbl", "text-anchor": "middle" }, 12));
+    Dd.block_test_trials.forEach((n, i) => {
+      const x = X(Dd.initial_sessions + i * Dd.sessions_per_block), bw = X(Dd.sessions_per_block) - 2;
+      const g = s("g", { class: "pr-ch-b", tabindex: "0", "data-block": String(i + 1) });
+      g.appendChild(s("rect", { x, y: y0, width: bw, height: y1 - y0, rx: 3, class: i >= 5 && i <= 6 ? "pr-ch-blk pr-het" : "pr-ch-blk" }));
+      g.appendChild(s("text", { x: x + bw / 2, y: y0 + 18, class: "pr-lbl pr-on", "text-anchor": "middle" }, `B${i + 1}`));
+      g.appendChild(s("text", { x: x + bw / 2, y: y1 + 14, class: "tick", "text-anchor": "middle" }, intL(n)));
+      prTipOn(g, `B${i + 1}`, [["", T("pr_ch_tip", i + 1, Dd.sessions_per_block, intL(n))]]);
+      svg.appendChild(g);
+    });
+    const tx = X(Dd.initial_sessions), tl = prWrap(T("pr_ch_test", Dd.blocks, Dd.sessions_per_block, Dd.test_sessions), w - tx, 2);
+    svg.appendChild(prText((tx + w) / 2, y0 - 8 - (tl.length - 1) * 12, tl, { class: "pr-lbl", "text-anchor": "middle" }, 12));
+    svg.appendChild(prText(w, y1 + 34, prWrap(T("pr_ch_n"), w, 1), { class: "tick", "text-anchor": "end" }));
+    return svg;
+  }
+
+  // ---- 2. from 29 channels to one number
+  function prB2() {
+    const Dd = PR.design, d = PR.d250;
+    return [
+      prP(T("pr_b2_lead", Dd.left_contacts, Dd.right_contacts, Dd.late_samples, Dd.band_hz[0], Dd.band_hz[1], Dd.excluded.join(", "))),
+      prFig(prSchema), prP(T("pr_sc_note"), "legend small"),
+      prFig(prShift), prP(T("pr_js_note"), "legend small"),
+      prBox("ev", prP(T("pr_b2_ev", sgnL(d.contrast_uv, 2), d.negative_sessions, Dd.test_sessions))),
+      prBox("hy", prP(T("pr_b2_hy"))),
+    ];
+  }
+  function prBoxSvg(svg, x, y, w, hh, lines, cls) {
+    svg.appendChild(s("rect", { x, y, width: w, height: hh, rx: 4, class: `pr-node ${cls || ""}`.trim() }));
+    const n = lines.length, y0 = y + hh / 2 - ((n - 1) * 13) / 2 + 4;
+    svg.appendChild(prText(x + w / 2, y0, lines, { class: "pr-lbl", "text-anchor": "middle" }));
+  }
+  const prArrow = (svg, x1, y1, x2, y2) => {
+    svg.appendChild(s("line", { x1, y1, x2, y2, class: "pr-arrow" }));
+    const a = Math.atan2(y2 - y1, x2 - x1), k = 6;
+    svg.appendChild(s("path", { d: `M${x2},${y2} L${x2 - k * Math.cos(a - 0.45)},${y2 - k * Math.sin(a - 0.45)} L${x2 - k * Math.cos(a + 0.45)},${y2 - k * Math.sin(a + 0.45)} Z`, class: "pr-arrowhead" }));
+  };
+  function prSchema(W) {
+    const Dd = PR.design, w = Math.min(W, 760), wide = w >= 600;
+    const tL = [T("pr_sc_left", Dd.left_contacts), T("pr_sc_mean", Dd.late_samples)], tR = [T("pr_sc_right", Dd.right_contacts), T("pr_sc_mean", Dd.late_samples)];
+    const tD = [T("pr_sc_d")], tC = [T("pr_sc_cut"), T("pr_sc_rule")];
+    const lines = (arr, px) => arr.flatMap((x) => prWrap(x, px, 2));
+    if (wide) {
+      const bw = w * 0.31, H = 150, svg = prSvg(w, H, T("pr_sc_aria"), "pr-sc");
+      prBoxSvg(svg, 1, 6, bw, 62, lines(tL, bw - 12), "pr-l");
+      prBoxSvg(svg, 1, 82, bw, 62, lines(tR, bw - 12), "pr-r");
+      const dx = w * 0.4, dw = w * 0.2;
+      prBoxSvg(svg, dx, 52, dw, 46, lines(tD, dw - 10), "pr-d");
+      prArrow(svg, bw + 1, 37, dx - 2, 66); prArrow(svg, bw + 1, 113, dx - 2, 84);
+      const cx = w * 0.68, cw = w - cx - 1;
+      prBoxSvg(svg, cx, 38, cw, 74, lines(tC, cw - 12), "pr-c");
+      prArrow(svg, dx + dw, 75, cx - 2, 75);
+      return svg;
+    }
+    const bw = (w - 14) / 2, H = 262, svg = prSvg(w, H, T("pr_sc_aria"), "pr-sc");
+    prBoxSvg(svg, 1, 4, bw, 78, lines(tL, bw - 10), "pr-l");
+    prBoxSvg(svg, bw + 13, 4, bw, 78, lines(tR, bw - 10), "pr-r");
+    const dw = Math.min(w - 2, 220), dx = (w - dw) / 2;
+    prBoxSvg(svg, dx, 108, dw, 40, lines(tD, dw - 10), "pr-d");
+    prArrow(svg, bw / 2, 82, dx + 20, 106); prArrow(svg, bw * 1.5 + 12, 82, dx + dw - 20, 106);
+    prBoxSvg(svg, 1, 176, w - 2, 80, lines(tC, w - 18), "pr-c");
+    prArrow(svg, w / 2, 148, w / 2, 174);
+    return svg;
+  }
+  function prShift(W) { // a drawing: a shift common to both arrays cancels in L − R
+    const w = Math.min(W, 560), H = 168, pw = w / 2, svg = prSvg(w, H, T("pr_js_aria"), "pr-js");
+    const panel = (x0, up, cap) => {
+      const lL = up ? 34 : 66, lR = up ? 74 : 106, x1 = x0 + 18, x2 = x0 + pw - 44;
+      if (up) [66, 106].forEach((y) => svg.appendChild(s("line", { x1, x2, y1: y, y2: y, class: "pr-ghost" })));
+      svg.appendChild(s("line", { x1, x2, y1: lL, y2: lL, class: "pr-lvl pr-lv-l" }));
+      svg.appendChild(s("line", { x1, x2, y1: lR, y2: lR, class: "pr-lvl pr-lv-r" }));
+      svg.appendChild(s("text", { x: x1 - 4, y: lL + 4, class: "pr-lbl", "text-anchor": "end" }, "L"));
+      svg.appendChild(s("text", { x: x1 - 4, y: lR + 4, class: "pr-lbl", "text-anchor": "end" }, "R"));
+      const bx = x2 + 12;
+      svg.appendChild(s("line", { x1: bx, x2: bx, y1: lL + 3, y2: lR - 3, class: "pr-dim" }));
+      svg.appendChild(s("text", { x: bx + 5, y: (lL + lR) / 2 + 4, class: "pr-lbl" }, "D"));
+      if (up) [x1 + 16, x2 - 16].forEach((x) => prArrow(svg, x, 100, x, 80));
+      svg.appendChild(prText(x0 + (pw - 20) / 2, 132, prWrap(cap, pw - 24, 2), { class: "pr-lbl pr-cap", "text-anchor": "middle" }, 12));
+    };
+    panel(10, false, T("pr_js_before"));
+    panel(pw + 10, true, T("pr_js_after"));
+    return svg;
+  }
+
+  // ---- 3. what changed when representing the signal (balanced accuracy per session; pairwise ranking apart)
+  function prB3() {
+    const B = PR.ba, Dd = PR.design, R = PR.rank;
+    const rows = B.blocks_L.map((l, i) => [`B${i + 1}`, prPct(l), prPct(B.blocks_D[i]), sgnL(B.blocks_diff[i], 2)]);
+    return [
+      prBox("ev", prP(T("pr_b3_lead", prPct(B.L), prPct(B.D), sgnL(B.diff_pp, 2), ciL(B.boot), B.positive_sessions, Dd.test_sessions))),
+      tn("h4", { class: "pr-h4" }, T("pr_ba_chart_t")),
+      legend([[T("pr_ba_l"), "var(--series-1)", "dash"], [T("pr_ba_d"), "var(--series-2)", "line"]]),
+      prFig(prBaChart),
+      add(h("div", { class: "pr-cards" }),
+        add(h("div", { class: "pr-card", "data-pr-card": "diff" }), tn("div", { class: "pr-card-t" }, T("pr_card_diff_t")), tn("b", { class: "pr-big" }, `${sgnL(B.diff_pp, 2)} pp`),
+          tn("p", {}, T("pr_card_diff_sub", ciL(B.boot), B.positive_sessions, Dd.test_sessions))),
+        add(h("div", { class: "pr-card", "data-pr-card": "rank" }), tn("div", { class: "pr-card-t" }, T("pr_rank_t")),
+          tn("b", { class: "pr-big" }, `D ${numL(R.D, 3)} · L ${numL(R.L, 3)}`), tn("p", {}, T("pr_rank_body", numL(R.D, 3), numL(R.L, 3))),
+          tn("p", { class: "legend small" }, T("pr_rank_sub", sgnL(R.gain_pp, 1), R.positive_sessions, Dd.test_sessions)))),
+      prTech([prP(T("pr_b3_tech", ciL(B.t))), tTable([T("pr_th_block"), T("pr_ba_l"), T("pr_ba_d"), T("pr_th_diff")], rows, "pr-table")]),
+    ];
+  }
+  function prBaChart(W) {
+    const B = PR.ba, w = Math.min(W, 760), H = 236, pad = { l: 38, r: 28, t: 26, b: 30 };
+    const X = (i) => pad.l + ((w - pad.l - pad.r) * (i + 0.5)) / 8, Y = scale(50, 80, H - pad.b, pad.t);
+    const svg = prSvg(w, H, T("pr_ba_aria"), "pr-ba");
+    const step = (w - pad.l - pad.r) / 8;
+    svg.appendChild(s("rect", { x: X(5) - step / 2, y: pad.t, width: step * 2, height: H - pad.b - pad.t, class: "pr-het-band" }));
+    svg.appendChild(prText(X(5) + step / 2, pad.t - 6, prWrap(T("pr_ba_het"), Math.min(w - 20, step * 4), 1), { class: "pr-lbl pr-lbl-b", "text-anchor": "middle" }));
+    [50, 60, 70, 80].forEach((v) => { svg.appendChild(s("line", { x1: pad.l, x2: w - pad.r, y1: Y(v), y2: Y(v), class: v === 50 ? "chance" : "grid" })); svg.appendChild(s("text", { x: pad.l - 5, y: Y(v) + 4, class: "tick", "text-anchor": "end" }, `${v}`)); });
+    svg.appendChild(s("text", { x: 2, y: 12, class: "axis-title" }, T("pr_ba_axis")));
+    for (let i = 0; i < 8; i++) svg.appendChild(s("text", { x: X(i), y: H - pad.b + 16, class: "tick", "text-anchor": "middle" }, `B${i + 1}`));
+    const path = (v) => v.map((y, i) => `${i ? "L" : "M"}${X(i).toFixed(1)},${Y(y).toFixed(1)}`).join(" ");
+    svg.appendChild(s("path", { d: path(B.blocks_L), class: "pr-line pr-ln-l" }));
+    svg.appendChild(s("path", { d: path(B.blocks_D), class: "pr-line pr-ln-d" }));
+    B.blocks_L.forEach((v, i) => svg.appendChild(s("circle", { cx: X(i), cy: Y(v), r: 4, class: "pr-pt pr-ln-l" })));
+    B.blocks_D.forEach((v, i) => svg.appendChild(s("rect", { x: X(i) - 4, y: Y(v) - 4, width: 8, height: 8, class: "pr-pt pr-ln-d" })));
+    svg.appendChild(s("text", { x: X(7) + 9, y: Y(B.blocks_L[7]) + 4, class: "pr-lbl" }, "L"));
+    svg.appendChild(s("text", { x: X(7) + 9, y: Y(B.blocks_D[7]) + 4, class: "pr-lbl" }, "D"));
+    for (let i = 0; i < 8; i++) {
+      const g = s("g", { class: "pr-hit", tabindex: "0", "data-block": String(i + 1) });
+      g.appendChild(s("rect", { x: X(i) - step / 2, y: pad.t, width: step, height: H - pad.b - pad.t, class: "pr-hit-r" }));
+      prTipOn(g, T("pr_ba_tip", i + 1), [[T("pr_ba_l"), prPct(B.blocks_L[i]), "var(--series-1)"], [T("pr_ba_d"), prPct(B.blocks_D[i]), "var(--series-2)"], [T("pr_th_diff"), `${sgnL(B.blocks_diff[i], 2)} pp`]]);
+      svg.appendChild(g);
+    }
+    return svg;
+  }
+
+  // ---- 4. pooled accuracy over the test trials
+  function prB4() {
+    const P = PR.pooled, Dd = PR.design;
+    return [
+      prBox("ev", prP(T("pr_b4_lead", intL(Dd.test_trials), prPct(P.D), intL(P.D_hits), intL(P.D_errors), intL(P.D_errors_left), intL(P.D_errors_right), prPct(P.S), prPct(P.P01N, 1), prPct(P.P22, 1)))),
+      prFig(prPoolChart),
+      ...prSelection(), // CHG-0050
+      prBox("lim", [prP(T("pr_b4_s", Dd.s_bins * 2, Dd.s_bins, Dd.s_bin_ms, prPct(P.S_with_pca, 1))), prP(T("pr_b4_lim"))]),
+      tn("h4", { class: "pr-h4" }, T("pr_sb_t")),
+      prFig(prSBlocks), prP(T("pr_sb_note", Dd.blocks, intL(Dd.block_test_trials[Dd.blocks - 1]), intL(Dd.last_block_training_trials)), "legend small"),
+      prTech([tTable([T("pr_th_block"), T("pr_th_test"), T("pr_bar_S")], PR.pooled.S_blocks.map((v, i) => [`B${i + 1}`, intL(Dd.block_test_trials[i]), prPct(v, 1)]), "pr-table")]),
+    ];
+  }
+  // ---- 4b. CHG-0050 (DEC-0121): does choosing sensors and windows improve the prediction?
+  // Chronological evaluation of five strategies (dot chart, accuracy over the same 3,461 test trials), and, apart and
+  // always visible, the retrospective exploration of mirror pairs: its 70.93 % never enters the chronological chart.
+  const PR_SEL_KEY = { D250: "d250", D14: "d14", GA: "ga", BDE: "bde", RS: "rs" };
+  function prSelection() {
+    const S = PR.selection, Dd = PR.design;
+    if (!S) return [];
+    const i0 = S.order.indexOf("D250");
+    const how = add(h("details", { class: "pr-tech pr-sel-how", translate: "no" }), tn("summary", {}, T("pr_sel_how")),
+      add(h("div", { class: "pr-tech-in" }), add(h("ol", { class: "pr-list" }),
+        tn("li", {}, T("pr_sel_how1", S.pairs, intL(S.subsets), S.windows_pairs, intL(S.configurations), intL(S.configurations_controls), S.retro_auroc_pairs, prPct(S.retro_auroc_acc), S.retro_ba_pairs, prPct(S.retro_ba_acc))),
+        tn("li", {}, T("pr_sel_how2", S.searches, S.seeds.length, S.blocks, intL(S.hito), intL(S.candidates_total), S.contacts, S.windows_searchable)),
+        tn("li", {}, T("pr_sel_how3", S.same_window[0], S.same_window[1], S.same_window[2], S.searches, S.same_group_two_windows))),
+        tTable([T("pr_sel_th_m"), T("pr_sel_th_acc"), T("pr_sel_th_ba"), T("pr_sel_th_err"), T("pr_sel_th_range")],
+          S.order.map((m, i) => ({ attrs: { "data-sel": m }, cells: [T(`pr_sel_${PR_SEL_KEY[m]}`), prPct(S.acc[i]), prPct(S.ba[i]),
+            T("pr_sel_err", intL(S.errors[i]), S.seeds_per_row[i] > 1 ? `${S.seeds_per_row[i]} × ${intL(Dd.test_trials)}` : intL(Dd.test_trials)),
+            S.seeds_per_row[i] > 1 ? `${numL(S.seed_acc_range[i][0], 2)}–${numL(S.seed_acc_range[i][1], 2)} %` : "—"] })), "pr-table pr-sel-table")));
+    const retro = prBox("lim", [
+      tn("p", { class: "pr-retro-big" }, T("pr_retro_1", prPct(S.retro_ba_acc), S.retro_ba_pairs, intL(S.subsets), S.windows_pairs)),
+      prP(T("pr_retro_2", prPct(S.retro_ba_ba), S.random_corr_max_ba.map((v) => prPct(v)).join(" / "))),
+      prP(T("pr_retro_3", prPct(S.retro_second_ba), prPct(S.retro_second_acc))),
+      prP(T("pr_retro_4")),
+    ], "pr-retro", "pr_tag_retro");
+    return [
+      tn("h4", { class: "pr-h4 pr-sel-h", id: "pr-sel" }, T("pr_sel_t")),
+      prBox("ev", [tn("b", { class: "pr-box-t" }, T("pr_sel_head", prPct(S.acc[i0]))),
+        prP(T("pr_sel_primary", sgnL(S.primary_contrast_pp, 2), ciL(S.primary_ci), S.primary_blocks_positive, S.blocks))]),
+      prBox("lim", prP(T("pr_sel_badge", intL(Dd.test_trials), Dd.test_sessions))),
+      prFig(prSelSchema),
+      prFig(prSelChart, "pr-sel-fig"),
+      prP(T("pr_sel_notes", intL(Dd.test_trials)), "legend small pr-sel-notes"),
+      retro,
+      how,
+    ];
+  }
+  function prSelSchema(W) { // fixed references against free two-group searches (a drawing, not data)
+    const S = PR.selection, w = Math.min(W, 760), wide = w >= 600, colW = wide ? (w - 24) / 2 : w - 2;
+    const g = s("g");
+    const panel = (x, y, title, rows, foot, cls) => {
+      const box = s("rect", { x, y, width: colW, height: 10, rx: 4, class: `pr-node ${cls}` });
+      g.appendChild(box);
+      const tl = prWrap(title, colW - 20, 2);
+      g.appendChild(prText(x + 10, y + 18, tl, { class: "pr-lbl pr-lbl-b" }, 13));
+      let yy = y + 24 + tl.length * 13 + 8;
+      rows.forEach(([head, body]) => {
+        g.appendChild(prText(x + 10, yy, prWrap(head, colW - 20, 1), { class: "pr-lbl pr-lbl-b" }));
+        const bl = prWrap(body, colW - 20, 3);
+        g.appendChild(prText(x + 10, yy + 14, bl, { class: "pr-lbl pr-cap" }, 12));
+        yy += 24 + bl.length * 12;
+      });
+      if (foot) { const fl = prWrap(foot, colW - 20, 2); g.appendChild(prText(x + 10, yy + 4, fl, { class: "pr-lbl pr-val" }, 13)); yy += 18 + (fl.length - 1) * 13; }
+      box.setAttribute("height", yy - y);
+      return yy - y;
+    };
+    const h1 = panel(1, 4, T("pr_sel_sc_fixed"), [[T("pr_sel_d250"), T("pr_sel_d250_d")], [T("pr_sel_d14"), T("pr_sel_d14_d")]], null, "pr-c");
+    const h2 = panel(wide ? colW + 23 : 1, wide ? 4 : h1 + 16, T("pr_sel_sc_free"), [[T("pr_sel_sc_x"), T("pr_sel_sc_free_d")], [T("pr_sel_sc_fit"), T("pr_sel_sc_fit_d")]],
+      T("pr_sel_sc_foot", S.searches, intL(S.hito), S.seeds.length), "pr-d");
+    if (wide) { const hm = Math.max(h1, h2); $$("rect", g).forEach((r) => r.setAttribute("height", hm)); }
+    const H = (wide ? Math.max(h1, h2) : h1 + 16 + h2) + 8, svg = prSvg(w, H, T("pr_sel_sc_aria"), "pr-sel-sc");
+    svg.appendChild(g);
+    return svg;
+  }
+  function prSelChart(W) { // accuracy of the five strategies over the 3,461 test trials; reference line at D250
+    const S = PR.selection, w = Math.min(W, 760), lw = w >= 600 ? Math.min(300, w * 0.42) : 0, rh = lw ? 52 : 66, top = 30, H = top + S.order.length * rh + 40;
+    const X = scale(60, 72, lw + 10, w - 60);
+    const svg = prSvg(w, H, T("pr_sel_aria", S.order.map((m, i) => `${T(`pr_sel_${PR_SEL_KEY[m]}`)} ${prPct(S.acc[i])}`).join("; ")), "pr-sel");
+    [60, 62, 64, 66, 68, 70, 72].forEach((v) => { svg.appendChild(s("line", { x1: X(v), x2: X(v), y1: top - 6, y2: H - 36, class: "grid" })); svg.appendChild(s("text", { x: X(v), y: H - 22, class: "tick", "text-anchor": "middle" }, `${v}`)); });
+    const ref = S.acc[S.order.indexOf("D250")];
+    svg.appendChild(s("line", { x1: X(ref), x2: X(ref), y1: top - 10, y2: H - 36, class: "pr-ref-line" }));
+    svg.appendChild(s("text", { x: X(ref), y: top - 14, class: "pr-lbl pr-lbl-b", "text-anchor": "middle" }, `D250 · ${prPct(ref)}`));
+    S.order.forEach((m, i) => {
+      const y = top + i * rh, k = PR_SEL_KEY[m], g = s("g", { class: `pr-sel-row pr-sel-${k}`, tabindex: "0", "data-sel": m });
+      const name = T(`pr_sel_${k}`), desc = T(`pr_sel_${k}_d`);
+      if (lw) { g.appendChild(prText(4, y + 14, prWrap(name, lw - 8, 1), { class: "pr-lbl pr-lbl-b" })); g.appendChild(prText(4, y + 28, prWrap(desc, lw - 8, 2), { class: "pr-lbl pr-cap" }, 12)); }
+      else { g.appendChild(prText(4, y + 2, prWrap(name, w - 8, 1), { class: "pr-lbl pr-lbl-b" })); g.appendChild(prText(4, y + 16, prWrap(desc, w - 8, 1), { class: "pr-lbl pr-cap" })); }
+      const cy = lw ? y + 20 : y + 34, rg = S.seed_acc_range[i];
+      if (S.seeds_per_row[i] > 1) svg.appendChild(s("line", { x1: X(rg[0]), x2: X(rg[1]), y1: cy, y2: cy, class: "pr-sel-range" }));
+      g.appendChild(s("circle", { cx: X(S.acc[i]), cy, r: 6, class: `pr-sel-dot${m === "D250" ? " pr-sel-ref" : ""}` }));
+      g.appendChild(s("text", { x: X(Math.max(S.acc[i], rg[1])) + 10, y: cy + 4, class: "pr-lbl pr-val" }, prPct(S.acc[i])));
+      prTipOn(g, name, [[T("pr_sel_th_acc"), prPct(S.acc[i])], [T("pr_sel_th_ba"), prPct(S.ba[i])], [T("pr_sel_th_range"), S.seeds_per_row[i] > 1 ? `${numL(rg[0], 2)}–${numL(rg[1], 2)} %` : "—"]]);
+      svg.appendChild(g);
+    });
+    svg.appendChild(s("text", { x: w - 4, y: H - 4, class: "tick", "text-anchor": "end" }, T("pr_sel_axis")));
+    return svg;
+  }
+
+  function prPoolChart(W) {
+    const P = PR.pooled, w = Math.min(W, 760), rows = [["D", P.D, T("pr_bar_D"), 2], ["S", P.S, T("pr_bar_S"), 2], ["P01N", P.P01N, T("pr_bar_P01"), 1], ["P22", P.P22, T("pr_bar_P22"), 1]];
+    const rh = 46, H = rows.length * rh + 34, X = scale(50, 75, 8, w - 64);
+    const svg = prSvg(w, H, T("pr_pool_aria", intL(PR.design.test_trials)), "pr-pool");
+    [50, 55, 60, 65, 70, 75].forEach((v) => { svg.appendChild(s("line", { x1: X(v), x2: X(v), y1: 4, y2: H - 26, class: v === 50 ? "chance" : "grid" })); svg.appendChild(s("text", { x: X(v), y: H - 12, class: "tick", "text-anchor": "middle" }, `${v}`)); });
+    rows.forEach(([k, v, label, d], i) => {
+      const y = 6 + i * rh, g = s("g", { class: `pr-bar pr-bar-${k}`, tabindex: "0", "data-bar": k });
+      g.appendChild(s("text", { x: 8, y: y + 12, class: "pr-lbl" }, prWrap(label, w - 80, 1)[0]));
+      g.appendChild(s("rect", { x: X(50), y: y + 18, width: Math.max(2, X(v) - X(50)), height: 16, rx: 3, class: `pr-bar-r pr-b-${k}` }));
+      g.appendChild(s("text", { x: X(v) + 6, y: y + 31, class: "pr-lbl pr-val" }, prPct(v, d)));
+      const extra = k === "D" ? [[T("pr_tip_hits"), `${intL(P.D_hits)} / ${intL(PR.design.test_trials)}`]] : k === "S" ? [[T("pr_tip_seeds"), T("pr_tip_post")]] : [];
+      prTipOn(g, label, [[T("pr_pool_m"), prPct(v, d)], ...extra]);
+      svg.appendChild(g);
+    });
+    svg.appendChild(s("text", { x: w - 4, y: H - 12, class: "tick", "text-anchor": "end" }, "%"));
+    return svg;
+  }
+  function prSBlocks(W) {
+    const P = PR.pooled, Dd = PR.design, w = Math.min(W, 760), H = 190, pad = { l: 34, r: 8, t: 22, b: 26 };
+    const step = (w - pad.l - pad.r) / 8, Y = scale(50, 85, H - pad.b, pad.t);
+    const svg = prSvg(w, H, T("pr_sb_aria"), "pr-sb");
+    [50, 60, 70, 80].forEach((v) => { svg.appendChild(s("line", { x1: pad.l, x2: w - pad.r, y1: Y(v), y2: Y(v), class: v === 50 ? "chance" : "grid" })); svg.appendChild(s("text", { x: pad.l - 5, y: Y(v) + 4, class: "tick", "text-anchor": "end" }, `${v}`)); });
+    P.S_blocks.forEach((v, i) => {
+      const x = pad.l + i * step + step * 0.18, bw = step * 0.64, g = s("g", { class: "pr-sbar", tabindex: "0", "data-block": String(i + 1) });
+      g.appendChild(s("rect", { x, y: Y(v), width: bw, height: Y(50) - Y(v), rx: 3, class: "pr-b-S" }));
+      g.appendChild(s("text", { x: x + bw / 2, y: Y(v) - 5, class: "tick pr-val", "text-anchor": "middle" }, numL(v, 1)));
+      g.appendChild(s("text", { x: x + bw / 2, y: H - pad.b + 16, class: "tick", "text-anchor": "middle" }, `B${i + 1}`));
+      prTipOn(g, `B${i + 1}`, [[T("pr_pool_m"), prPct(v, 1)], [T("pr_th_test"), intL(Dd.block_test_trials[i])]]);
+      svg.appendChild(g);
+    });
+    svg.appendChild(s("text", { x: 2, y: 12, class: "axis-title" }, T("pr_sb_axis")));
+    return svg;
+  }
+
+  // ---- 5. errors and denominators (interactive; always starts with every trial)
+  function prQData(side, pop) {
+    const q = PR.quartiles[side];
+    return [0, 1, 2, 3].map((i) => {
+      const k = q.hits[i], m = q.errors[i];
+      const n = pop === "miss" ? m : pop === "hit" ? k : k + m;
+      const w = pop === "miss" ? q.w_errors[i] : pop === "hit" ? q.w_hits[i] : q.w_errors[i] + q.w_hits[i];
+      const u = pop === "miss" ? q.n3_errors[i] : pop === "hit" ? q.n3_hits[i] : q.n3_errors[i] + q.n3_hits[i];
+      return { q: `Q${i + 1}`, k, m, n, w, u, y: w / (3 * n) };
+    });
+  }
+  function prB5() {
+    const Q = PR.quartiles, P = PR.pooled, box = h("div", { class: "pr-q", translate: "no" });
+    const sumOf = (a) => a.reduce((x, y) => x + y, 0), tot = (side) => sumOf(Q[side].hits) + sumOf(Q[side].errors);
+    const draw = (focusKey) => {
+      const pop = state.prPop || "all", side = state.prBtn || "left", data = prQData(side, pop);
+      box.innerHTML = "";
+      const counts = { all: tot(side), miss: sumOf(Q[side].errors), hit: sumOf(Q[side].hits) };
+      const grp = (label, key, cur, opts) => add(h("div", { class: "pr-seg", role: "group", "aria-label": label }), tn("span", { class: "pr-tl" }, label),
+        opts.map(([v, text]) => { const b = btn("", () => { state[key] = v; draw(`${key}:${v}`); }, "btn btn-small pr-opt", { "data-pr-opt": `${key}:${v}`, "aria-pressed": String(cur === v) }); b.textContent = text; return b; }));
+      box.appendChild(add(h("div", { class: "pr-q-ctl" }),
+        grp(T("pr_pop_label"), "prPop", pop, [["all", T("pr_pop_all", intL(counts.all))], ["miss", T("pr_pop_miss", intL(counts.miss))], ["hit", T("pr_pop_hit", intL(counts.hit))]]),
+        grp(T("pr_btn_label"), "prBtn", side, [["left", T("pr_btn_left", intL(tot("left")))], ["right", T("pr_btn_right", intL(tot("right")))]])));
+      const popName = T(`pr_pop_${pop}_s`), sideName = T(`pr_btn_${side}_s`);
+      box.appendChild(tn("p", { class: "pr-q-live", "aria-live": "polite", "data-pr-live": `${pop}:${side}` },
+        T("pr_q_live", popName, sideName, prPct(100 * data[0].y, 1), intL(3 * data[0].n), prPct(100 * data[3].y, 1), intL(3 * data[3].n))));
+      box.appendChild(prFig((W) => prQChart(W, data, side, pop)));
+      const sum = data.reduce((a, r) => ({ k: a.k + r.k, m: a.m + r.m, n: a.n + r.n, w: a.w + r.w, u: a.u + r.u }), { k: 0, m: 0, n: 0, w: 0, u: 0 });
+      const cellW = (r) => T("pr_c_frac", prPct((100 * r.w) / (3 * r.n), 1), intL(r.w), intL(3 * r.n), intL(r.n));
+      const cellU = (r) => T("pr_c_unan", intL(r.u), intL(r.n), prPct((100 * r.u) / r.n, 1));
+      const rows = data.map((r) => ({ attrs: { "data-q": r.q }, cells: [r.q, intL(r.k), intL(r.m), intL(r.n), cellW(r), cellU(r)] }));
+      rows.push({ attrs: { "data-q": "all", class: "pr-tot" }, cells: [T("pr_th_total"), intL(sum.k), intL(sum.m), intL(sum.n), cellW(sum), cellU(sum)] });
+      box.appendChild(tTable([T("pr_th_q"), T("pr_th_dhit"), T("pr_th_dmiss"), T("pr_th_n", popName), T("pr_th_serr"), T("pr_th_unan")], rows, "pr-table pr-q-table"));
+      box.appendChild(prP(T("pr_q_method"), "legend small pr-q-method"));
+      if (focusKey && !window.__selftest) { const f = $(`[data-pr-opt="${focusKey}"]`, box); if (f) f.focus(); }
+    };
+    draw();
+    const L = Q.left, ex = 3; // the guided reading: left button, Q4
+    const n4 = L.hits[ex] + L.errors[ex];
+    return [
+      prP(T("pr_b5_lead", prPct(100 * L.y_errors[ex], 1), prPct(P.D))),
+      prP(T("pr_q_def"), "pr-q-def"),
+      prBox("lim", prP(T("pr_q_lim")), "pr-q-lim"),
+      box,
+      add(h("div", { class: "pr-card pr-guide", "data-pr-card": "guide" }), tn("div", { class: "pr-card-t" }, T("pr_q_ex_t")),
+        tn("p", {}, T("pr_q_ex", intL(n4), intL(L.hits[ex]), prPct((100 * L.hits[ex]) / n4, 1), intL(L.errors[ex]), prPct(100 * L.y_errors[ex], 1), prPct((100 * L.n3_errors[ex]) / L.errors[ex], 1)))),
+      prBox("lim", prP(T("pr_q_notes"))),
+    ];
+  }
+  function prQChart(W, data, side, pop) {
+    const w = Math.min(W, 640), H = 214, pad = { l: 36, r: 8, t: 22, b: 44 }, step = (w - pad.l - pad.r) / 4, Y = scale(0, 100, H - pad.b, pad.t);
+    const svg = prSvg(w, H, T("pr_q_aria", T(`pr_pop_${pop}_s`), T(`pr_btn_${side}_s`)), "pr-qc");
+    [0, 25, 50, 75, 100].forEach((v) => { svg.appendChild(s("line", { x1: pad.l, x2: w - pad.r, y1: Y(v), y2: Y(v), class: "grid" })); svg.appendChild(s("text", { x: pad.l - 5, y: Y(v) + 4, class: "tick", "text-anchor": "end" }, `${v}`)); });
+    data.forEach((r, i) => {
+      const x = pad.l + i * step + step * 0.2, bw = step * 0.6, v = 100 * r.y, g = s("g", { class: "pr-qbar", tabindex: "0", "data-q": r.q });
+      g.appendChild(s("rect", { x, y: Y(v), width: bw, height: Y(0) - Y(v), rx: 3, class: `pr-q-${side}` }));
+      g.appendChild(s("text", { x: x + bw / 2, y: Y(v) - 5, class: "tick pr-val", "text-anchor": "middle" }, prPct(v, 1)));
+      g.appendChild(s("text", { x: x + bw / 2, y: H - pad.b + 15, class: "pr-lbl", "text-anchor": "middle" }, i === 0 ? `Q1 · ${T("pr_q_near")}` : i === 3 ? `Q4 · ${T("pr_q_far")}` : r.q));
+      g.appendChild(s("text", { x: x + bw / 2, y: H - pad.b + 30, class: "tick", "text-anchor": "middle" }, T("pr_q_n", intL(r.n))));
+      prTipOn(g, r.q, [[T("pr_th_serr"), T("pr_c_frac", prPct(v, 1), intL(r.w), intL(3 * r.n), intL(r.n))], [T("pr_th_unan"), T("pr_c_unan", intL(r.u), intL(r.n), prPct((100 * r.u) / r.n, 1))]]);
+      svg.appendChild(g);
+    });
+    svg.appendChild(s("text", { x: 2, y: 11, class: "axis-title" }, T("pr_q_axis")));
+    return svg;
+  }
+
+  // ---- 6. complementarity and its limits
+  function prB6() {
+    const C = PR.comp, P = PR.pooled;
+    return [
+      prBox("ev", prP(T("pr_b6_lead", prPct(C.recover_pct), numL(C.recover_n, 2), intL(P.D_errors), prPct(C.lose_pct), numL(C.lose_n, 2), intL(P.D_hits), sgnL(C.net_pp, 2), ciL(C.net_ci)))),
+      prFig(prBalance),
+      prBox("lim", [tn("b", { class: "pr-box-t" }, T("pr_oracle_t", prPct(C.oracle))), prP(T("pr_oracle", C.oracle_seeds.map((v) => prPct(v)).join(" · ")))]),
+      prBox("ev", [tn("b", { class: "pr-box-t" }, T("pr_agree_t")), prP(T("pr_agree_ex", sgnL(C.excess_pp, 3), ciL(C.excess_ci, 3), C.strata_total)),
+        prP(T("pr_agree_rho", C.strata, C.strata_total, sgnL(C.rho_errors, 3), ciL(C.rho_errors_ci, 3), sgnL(C.rho_hits, 3), ciL(C.rho_hits_ci, 3)))]),
+      prBox("hy", prP(T("pr_b6_hy"))),
+    ];
+  }
+  function prBalance(W) { // bars proportional to their counts: 1,037 errors of D against 2,424 hits
+    const C = PR.comp, P = PR.pooled, w = Math.min(W, 760), H = 150, full = w - 16, X = (n) => (full * n) / P.D_hits;
+    const svg = prSvg(w, H, T("pr_bal_aria"), "pr-bal");
+    const defs = s("defs"), pat = s("pattern", { id: "pr-stripe", width: 6, height: 6, patternUnits: "userSpaceOnUse", patternTransform: "rotate(45)" });
+    pat.appendChild(s("rect", { width: 6, height: 6, class: "pr-stripe-bg" })); pat.appendChild(s("line", { x1: 0, y1: 0, x2: 0, y2: 6, class: "pr-stripe-ln" }));
+    defs.appendChild(pat); svg.appendChild(defs);
+    const row = (y, n, part, cls, title, lab) => {
+      svg.appendChild(prText(8, y, prWrap(title, w - 16, 1), { class: "pr-lbl" }));
+      svg.appendChild(s("rect", { x: 8, y: y + 6, width: X(n), height: 18, rx: 3, class: "pr-bal-all" }));
+      svg.appendChild(s("rect", { x: 8, y: y + 6, width: X(part), height: 18, rx: 3, class: cls }));
+      svg.appendChild(prText(8, y + 40, prWrap(lab, w - 16, 1), { class: "pr-lbl pr-val" }));
+    };
+    row(14, P.D_errors, C.recover_n, "pr-bal-rec", T("pr_bal_err", intL(P.D_errors)), T("pr_bal_rec", numL(C.recover_n, 2), prPct(C.recover_pct)));
+    row(84, P.D_hits, C.lose_n, "pr-bal-lose", T("pr_bal_hit", intL(P.D_hits)), T("pr_bal_lose", numL(C.lose_n, 2), prPct(C.lose_pct)));
+    return add(h("div", { class: "pr-bal-wrap" }), svg, tn("p", { class: "pr-net" }, T("pr_bal_net", sgnL(C.net_pp, 2), ciL(C.net_ci))));
+  }
+
+  // ---- 7. signal quality and open physiological questions
+  function prB7() {
+    const Ql = PR.quality, Dd = PR.design, R = PR.rank;
+    const doi = add(h("a", { href: `https://doi.org/${PR.doi}`, rel: "noopener", target: "_blank", translate: "no" }), document.createTextNode(`doi:${PR.doi}`));
+    const printEnd = btn("", () => window.print(), "btn btn-small", { "data-pr": "print-end" });
+    printEnd.textContent = T("pr_print");
+    return [
+      add(h("div", { class: "pr-cols" }),
+        prBox("ev", [tn("b", { class: "pr-box-t" }, T("pr_b7_ev_t")), add(h("ul", { class: "pr-list" }),
+          tn("li", {}, T("pr_b7_ext", Ql.extremes, intL(Dd.test_trials), Ql.extreme_sessions, numL(R.gain_pp, 1), numL(R.gain_without_extremes_pp, 1))),
+          tn("li", {}, T("pr_b7_int", intL(Ql.interp_trials), intL(Dd.test_trials), prPct(Ql.interp_samples_pct))))]),
+        prBox("hy", [tn("b", { class: "pr-box-t" }, T("pr_b7_hy_t")), add(h("ul", { class: "pr-list" }), [1, 2, 3, 4, 5, 6].map((i) => tn("li", {}, T(`pr_b7_q${i}`)))), prP(T("pr_b7_no"), "legend small")])),
+      add(h("p", { class: "pr-ref", translate: "no" }), tn("span", {}, `${T("pr_ref")} `), doi),
+      add(h("div", { class: "pr-tools pr-end" }), printEnd),
+    ];
+  }
+  // entry points: the home page card, the comparison's link and the search (CHG-0047)
+  function prHomeCard() {
+    const b = h("button", { type: "button", class: "pr-home-card", "data-pr-link": "home", translate: "no", on: { click: () => openPr() } });
+    return add(b, tn("span", { class: "pr-hc-t" }, T("pr_title")), tn("span", { class: "pr-hc-b" }, T("pr_card_body")), tn("span", { class: "pr-hc-go" }, T("pr_card_go")));
+  }
+  function prCmpLink() {
+    if (!PR) return null;
+    const b = btn("", () => openPr(), "btn btn-small btn-accent", { "data-pr-link": "cmp" });
+    b.textContent = T("pr_cmp_link");
+    return add(h("div", { class: "elem-go pr-cmp-go", translate: "no" }), b);
+  }
+  function prSearch(q) {
+    if (!PR) return [];
+    const toks = norm(q).split(/\s+/).filter(Boolean);
+    if (!toks.length) return [];
+    return [1, 2, 3, 4, 5, 6, 7].filter((n) => { const hay = norm(`${T(`pr_b${n}_t`)} ${T(`pr_kw_b${n}`)} ${PR_KW[n]} ${n === 1 ? T("pr_title") : ""}`); return toks.every((t) => hay.includes(t)); });
+  }
+
   function renderDsSelect() {
     const wrap = $("#ds-wrap"), badge = $("#ds-badge");
     if (!DS) { wrap.hidden = true; badge.hidden = true; return; }
@@ -4141,7 +4662,7 @@
       ["reps", T("ds_x_reps"), cell("run", (REP ? REP.order : pd.available_representations).join(" · ")), cell(BB ? "run" : "pending", pb.available_representations.join(" · "))],
       ["pub", T("ds_x_pub"), T("ds_x_pub_none"), T("ds_x_pub_bci3", pb.published_reference.entries, pb.published_reference.winner, pb.published_reference.median)],
     ];
-    const kids = [BB ? bbChips("cmp") : null, tTable([T("ds_x_row"), T("ds_pressing_short"), T("ds_bci3_short")], rows.map((r) => ({ attrs: { "data-x": r[0] }, cells: r.slice(1) })), "ds-side"),
+    const kids = [prCmpLink(), BB ? bbChips("cmp") : null, tTable([T("ds_x_row"), T("ds_pressing_short"), T("ds_bci3_short")], rows.map((r) => ({ attrs: { "data-x": r[0] }, cells: r.slice(1) })), "ds-side"),
       add(h("div", { class: "legend-row ds-st-legend" }), ["run", "pending", "na", "mem"].map((k) => add(h("span", { class: "lg" }), dsSt(k), tn("span", {}, T(`ds_st_${k}_d`)))))];
     kids.push(tn("p", { class: "legend small" }, T(BB ? "ds_x_note_bb" : "ds_x_note")));
     return kids.filter(Boolean);
@@ -4883,6 +5404,12 @@
     const hb = $("#rep-wrap button.help");
     if (hb) hb.remove();
     withHelp(wrap, "rep_selector");
+    // CHG-0047: in the Pressing results view the aggregates combine three seeds and several representations
+    const na = state.view === PR_VIEW, nb = $("#rep-wrap .ctl-na-badge");
+    if (nb) nb.remove();
+    sel.disabled = na;
+    wrap.classList.toggle("ctl-na", na);
+    if (na) { sel.setAttribute("aria-describedby", "rep-na"); wrap.appendChild(tn("span", { class: "ctl-na-badge", id: "rep-na", title: T("pr_na_controls") }, T("pr_na_short"))); } else sel.removeAttribute("aria-describedby");
   }
   function renderHeader() {
     // the study title of the Master Plan (CHG-0026); "Pipeline v2 · EXP-0002" and the run go to the secondary line
@@ -4958,13 +5485,20 @@
   let sel = 0, results = [];
   function renderResults() {
     const q = $("#search-input").value;
-    results = searchSteps(q).slice(0, 12);
+    results = [...prSearch(q).map((n) => ({ pr: n })), ...searchSteps(q)].slice(0, 12); // CHG-0047: the sections of the Pressing results view first
     sel = Math.min(sel, Math.max(0, results.length - 1));
     const ul = $("#search-results");
     ul.innerHTML = "";
     if (!results.length) { ul.appendChild(h("li", { class: "empty" }, "Sin resultados")); return; }
     const toks = norm(q).split(/\s+/).filter(Boolean);
     results.forEach((r, i) => {
+      if (r.pr) {
+        const li = h("li", { role: "option", id: `sr-pr${r.pr}`, "aria-selected": String(i === sel), class: i === sel ? "sel" : "", "data-pr-sec": String(r.pr), translate: "no",
+          on: { click: () => { closeSearch(); openPr(r.pr); }, pointermove: () => { if (sel !== i) { sel = i; renderResults(); } } } });
+        li.innerHTML = `<span class="sr-title">${esc(T("pr_title"))}</span><span class="sr-where">${esc(T("pr_search_where", r.pr, T(`pr_b${r.pr}_t`)))}</span>`;
+        ul.appendChild(li);
+        return;
+      }
       const st = D.steps[r.id], e = INDEX.find((x) => x.id === r.id);
       const hits = [...e.funcList, ...e.fileList].filter((f) => toks.some((t) => norm(f).includes(t))).slice(0, 3);
       const li = h("li", { role: "option", id: `sr-${r.id}`, "aria-selected": String(i === sel), class: i === sel ? "sel" : "", "data-step": r.id,
@@ -4973,7 +5507,7 @@
         `<span class="sr-where">${esc(blockOf[st.block].title)} › ${esc(st.path)}</span>` + (hits.length ? `<span class="sr-hit">${hits.map((x) => `<code>${esc(x)}</code>`).join(" ")}</span>` : "");
       ul.appendChild(li);
     });
-    $("#search-input").setAttribute("aria-activedescendant", results[sel] ? `sr-${results[sel].id}` : "");
+    $("#search-input").setAttribute("aria-activedescendant", results[sel] ? (results[sel].pr ? `sr-pr${results[sel].pr}` : `sr-${results[sel].id}`) : "");
   }
   function openSearch() { $("#search").hidden = false; const i = $("#search-input"); i.value = ""; sel = 0; renderResults(); i.focus(); }
   function closeSearch() { $("#search").hidden = true; }
@@ -4984,7 +5518,7 @@
   $("#search-input").addEventListener("keydown", (e) => {
     if (e.key === "ArrowDown") { e.preventDefault(); sel = Math.min(results.length - 1, sel + 1); renderResults(); }
     else if (e.key === "ArrowUp") { e.preventDefault(); sel = Math.max(0, sel - 1); renderResults(); }
-    else if (e.key === "Enter" && results[sel]) { e.preventDefault(); const id = results[sel].id; closeSearch(); selectStep(id, { from: "search" }); }
+    else if (e.key === "Enter" && results[sel]) { e.preventDefault(); const r = results[sel]; closeSearch(); if (r.pr) openPr(r.pr); else selectStep(r.id, { from: "search" }); }
     else if (e.key === "Escape") { e.preventDefault(); closeSearch(); }
   });
 
@@ -5019,7 +5553,7 @@
   function overview() { state.block = null; state.step = null; state.debug = false; state.view = null; state.elem = null; state.back = null; state.sb = "home"; render(); window.scrollTo(0, 0); }
   function openBlock(id) { state.block = id; state.step = null; state.debug = false; state.view = null; state.elem = null; state.back = null; render(); }
   function openRep(id) { state.rep = id; state.route = null; selectStep(BAT_STEP); window.scrollTo(0, 0); }
-  function openView(v) { state.view = v; state.block = null; state.step = null; state.debug = false; state.route = null; state.elem = null; state.back = null; render(); window.scrollTo(0, 0); }
+  function openView(v) { if (v === PR_VIEW && state.view !== PR_VIEW) prEnter(); state.view = v; state.block = null; state.step = null; state.debug = false; state.route = null; state.elem = null; state.back = null; render(); window.scrollTo(0, 0); }
   function openCmp() { openView("cmp"); }
   function selectStep(id, opts = {}) {
     state.step = id; state.block = D.steps[id].block; state.debug = false; state.view = null; state.elem = null; state.back = opts.back || null;
@@ -5047,8 +5581,9 @@
     const p = new URLSearchParams();
     if (state.debug) p.set("v", "debug");
     else if (state.view) p.set("v", state.view);
-    if (REP && state.rep) p.set("rep", state.rep);
-    if (BC && BC.battery && state.seed && state.seed !== 47) p.set("seed", String(state.seed)); // CHG-0034
+    const prv = state.view === PR_VIEW; // CHG-0047: the view does not depend on the representation or the seed
+    if (REP && state.rep && !prv) p.set("rep", state.rep);
+    if (BC && BC.battery && state.seed && state.seed !== 47 && !prv) p.set("seed", String(state.seed)); // CHG-0034
     if (DS && state.ds && state.ds !== DS.default) { p.set("ds", state.ds); if (state.sb !== "home") p.set("sb", state.sb); if (state.sc !== "signal") p.set("case", state.sc); }
     if (state.block) p.set("b", state.block);
     if (state.step) p.set("s", state.step);
@@ -5115,7 +5650,7 @@
   // (cards, rows, drawers, pills, stage buttons) get .is-clickable (amber frame, ✦ in the corner); every clickable group of
   // an SVG gets a small ✦ on the top-right corner of its box (its first <rect>, read from its attributes, so it also works
   // while the figure is hidden), and its figure gets the label «✦ interactive figure» above its top-right corner.
-  const AFF_HTML = ".rep-card, tr.cmp-row, tr.acc-row, .prep-st, .chip, .chain-step, .sc, .bt-day, button.bt-head, details > summary";
+  const AFF_HTML = ".rep-card, .pr-home-card, tr.cmp-row, tr.acc-row, .prep-st, .chip, .chain-step, .sc, .bt-day, button.bt-head, details > summary";
   const AFF_SVG = ".fblock, .node, .snode, .cev.haswin, .hday, .hcard-head, .apart, .ig-card";
   const AFF_TAG_SVG = "aff_svg";
   const affTag = (key) => add(tn("div", { class: "aff-tag", "data-k": key, "aria-hidden": "true" }), tn("b", {}, "✦"), tn("span", {}, ` ${T(key)}`));
@@ -5423,6 +5958,90 @@
       expect(state.view === "cmp", "infographic: the comparison button opens the comparison");
       state.rep = rep0;
       overview(); flush();
+    }
+    // CHG-0047: Pressing · results before the button release: arithmetic, entry points, state isolation, the
+    // interactive denominators, reading modes, printing, search, the way back and no internal identifier in the view
+    if (PR) {
+      const P = PR, Q = P.quartiles, sum = (a) => a.reduce((x, y) => x + y, 0), near = (a, b, tol) => Math.abs(a - b) <= tol + 1e-9;
+      expect(sum(Q.left.hits) + sum(Q.left.errors) === P.design.test_left && sum(Q.right.hits) + sum(Q.right.errors) === P.design.test_right, "pressing results: the quartiles rebuild 1,677 left and 1,784 right");
+      expect(sum(Q.left.hits) + sum(Q.right.hits) === P.pooled.D_hits && sum(Q.left.errors) + sum(Q.right.errors) === P.pooled.D_errors && P.pooled.D_hits + P.pooled.D_errors === P.design.test_trials,
+        "pressing results: 2,424 hits + 1,037 errors of D = 3,461");
+      expect(sum(Q.left.errors) === P.pooled.D_errors_left && sum(Q.right.errors) === P.pooled.D_errors_right, "pressing results: D's errors 513 left, 524 right");
+      expect(near((100 * P.pooled.D_hits) / P.design.test_trials, P.pooled.D, 0.005) && near(P.pooled.S - P.pooled.D, P.comp.net_pp, 0.005), "pressing results: 70.04 % and the net change −2.37");
+      for (const side of ["left", "right"]) for (let i = 0; i < 4; i++) {
+        const q = Q[side];
+        expect(near(q.w_errors[i] / (3 * q.errors[i]), q.y_errors[i], 0.0005) && near(q.w_hits[i] / (3 * q.hits[i]), q.y_hits[i], 0.0005)
+          && near(q.n3_errors[i] / q.errors[i], q.u_errors[i], 0.0005) && near(q.n3_hits[i] / q.hits[i], q.u_hits[i], 0.0005), `pressing results: numerators of ${side} Q${i + 1} match the published fractions`);
+      }
+      // the old link still opens the BCI III comparison; its Pressing link opens the view on ds006890, and «back» returns
+      readHash("#rep=P01&seed=122&ds=bci3&sb=cmp&lang=es"); render(); flush();
+      expect(state.ds === "bci3" && state.sb === "cmp" && state.seed === 122 && state.rep === "P01" && !state.view, `pressing results: the old link opens the BCI III comparison (${writeHash.last})`);
+      const from = writeHash.last;
+      click($('[data-pr-link="cmp"]'), "the Pressing results link in the BCI III comparison"); flush();
+      expect(state.view === PR_VIEW && state.ds === DS.default && !$("#rep-view").hidden, "pressing results: the comparison's link opens the view on ds006890");
+      expect(writeHash.last.includes("v=pressing-results") && !/(^|&)(rep|seed|ds|sb)=/.test(writeHash.last), `pressing results: the hash names no representation, seed or dataset (${writeHash.last})`);
+      expect($("#rep-select").disabled && !!$("#rep-wrap .ctl-na-badge") && $("#rep-wrap").classList.contains("ctl-na"), "pressing results: the representation selector is dimmed and says it does not apply");
+      expect($$("#rep-view .pr-sec").length === 7 && N7(), "pressing results: seven sections with their titles and help");
+      function N7() { return [1, 2, 3, 4, 5, 6, 7].every((n) => { const s0 = $(`#pr-b${n}`); return s0 && $("h3", s0).textContent.startsWith(`${n} · `) && $("button.help", s0); }); }
+      for (const k of ["ev", "hy", "lim"]) {
+        const tags = $$(`#rep-view .pr-tag.pr-${k}`);
+        expect(tags.length > 0 && tags.every((t) => t.textContent === `${PR_ICON[k]}${T(t.dataset.k)}` && t.closest(`.pr-box.pr-${k}`)), `pressing results: every «${k}» label has its icon and word inside its box`);
+      }
+      // block 5 starts with every trial; every count is visible as text in the table
+      const live = () => $("#pr-b5 .pr-q-live").dataset.prLive, row = (q) => $(`#pr-b5 tr[data-q="${q}"]`).textContent;
+      expect(live() === "all:left" && $('[data-pr-opt="prPop:all"]').getAttribute("aria-pressed") === "true", "pressing results: block 5 starts with all trials, left button");
+      expect(row("Q4").includes("338") && row("Q4").includes("95") && row("Q4").includes("433") && row("all").includes(intL(1677)), "pressing results: Q4 left shows 338 + 95 = 433, total 1677");
+      click($('[data-pr-opt="prPop:miss"]'), "population: D's errors"); flush();
+      expect(live() === "miss:left" && row("Q4").includes(`${numL(95.4, 1)} %`) && row("Q4").includes("88") && row("all").includes(intL(513)), `pressing results: D's errors, left Q4: 95.4 %, 88 of 95 (${row("Q4")})`);
+      click($('[data-pr-opt="prBtn:right"]'), "button: right"); flush();
+      expect(live() === "miss:right" && row("Q4").includes(`${numL(77.3, 1)} %`) && row("Q4").includes("68") && row("all").includes(intL(524)), `pressing results: D's errors, right Q4: 77.3 %, 68 of 100 (${row("Q4")})`);
+      click($('[data-pr-opt="prPop:hit"]'), "population: D's hits"); flush();
+      expect(live() === "hit:right" && row("all").includes(intL(1260)), "pressing results: D's correct trials, right: 1,260");
+      expect($$("#rep-view [data-pr-opt], #rep-view [data-pr-mode], #rep-view [data-pr-go], #rep-view [data-pr]").every((b) => b.tagName === "BUTTON"), "pressing results: every control is a button (keyboard)");
+      expect($$("#pr-b5 .pr-qbar").length === 4 && $$("#pr-b5 .pr-qbar").every((g) => g.getAttribute("tabindex") === "0"), "pressing results: the quartile bars take the focus");
+      // reading modes and printing
+      click($('[data-pr-mode="tech"]'), "technical mode");
+      expect($$("#rep-view details.pr-tech").length >= 2 && $$("#rep-view details.pr-tech").every((d) => d.open), "pressing results: technical mode opens every detail");
+      click($('[data-pr-mode="quick"]'), "2-minute mode");
+      expect($$("#rep-view details.pr-tech").every((d) => !d.open), "pressing results: the 2-minute mode folds them");
+      window.dispatchEvent(new Event("beforeprint"));
+      expect($$("#rep-view details").every((d) => d.open), "pressing results: printing opens every detail");
+      window.dispatchEvent(new Event("afterprint"));
+      expect($$("#rep-view details.pr-tech").every((d) => !d.open), "pressing results: after printing, the reading mode is back");
+      // the way back: the exact BCI III comparison, with its seed and representation
+      click($('#rep-view [data-pr="back"]'), "back");
+      expect(state.ds === "bci3" && state.sb === "cmp" && state.seed === 122 && state.rep === "P01" && !state.view && writeHash.last === from, `pressing results: «back» returns to the BCI III comparison (${writeHash.last})`);
+      // entering again: block 5 starts again with every trial
+      setDs("ds006890"); overview(); flush();
+      click($('#home [data-pr-link="home"]'), "the home page card"); flush();
+      expect(state.view === PR_VIEW && live() === "all:left", "pressing results: the home card opens the view, block 5 back to all trials");
+      expect(!!$('#nav [data-tab="pressing-results"]') && $('#nav [data-tab="pressing-results"]').getAttribute("aria-selected") === "true", "pressing results: its tab in the synthesis bar");
+      // search: a figure leads to its section
+      openSearch(); $("#search-input").value = "95,4"; $("#search-input").dispatchEvent(new Event("input"));
+      const hit = $('#search-results li[data-pr-sec="5"]');
+      expect(!!hit && $("#search-results li") === hit, "pressing results: searching «95,4» finds block 5 first");
+      click(hit, "search result"); flush();
+      expect(state.view === PR_VIEW && document.activeElement === $("#pr-b5"), "pressing results: the search result opens block 5");
+      overview(); flush();
+      if (PR.selection) { // CHG-0050 (DEC-0121): block 4's sensor and window selection
+        const S = PR.selection, n = P.design.test_trials;
+        S.order.forEach((m, i) => expect(Math.round(10000 * (1 - S.errors[i] / (S.seeds_per_row[i] * n))) / 100 === S.acc[i], `selection: ${m} accuracy = 1 − ${S.errors[i]} / (${S.seeds_per_row[i]} × ${n})`));
+        expect(S.searches * S.hito === S.candidates_total && S.subsets * S.windows_pairs === S.configurations && S.same_group_two_windows === 0 && Math.max(...S.acc.slice(1)) < S.acc[0], "selection: 72 × 262,144, 16,383 × 15, 0 of 72, none above D250");
+        openPr(4); flush();
+        const sec4 = $("#pr-b4"), fig = $(".pr-sel-fig", sec4), retro = $(".pr-retro", sec4), chartTxt = fig ? fig.textContent : "";
+        expect(!!$("#pr-sel", sec4) && !!$(".pr-pool", sec4) && !!($("#pr-sel", sec4).compareDocumentPosition($(".pr-pool", sec4)) & Node.DOCUMENT_POSITION_PRECEDING), "selection: the subsection follows the pooled-accuracy chart");
+        expect(!!fig && $$(".pr-sel-row", fig).map((g) => g.dataset.sel).join() === S.order.join() && $$(".pr-sel-row", fig).every((g, i) => g.textContent.includes(prPct(S.acc[i]))), "selection: five rows in order, each with its accuracy visible");
+        expect(!chartTxt.includes(numL(S.retro_ba_acc, 2)) && !S.ba.some((v) => chartTxt.includes(numL(v, 2))), "selection: neither the retrospective 70.93 % nor any BA in the chronological chart");
+        expect(!!retro && !!fig && !fig.contains(retro) && retro.textContent.includes(prPct(S.retro_ba_acc)) && S.random_corr_max_ba.every((v) => retro.textContent.includes(prPct(v))) && retro.textContent.includes(prPct(S.retro_second_acc))
+          && $(".pr-tag", retro).dataset.k === "pr_tag_retro", "selection: the retrospective box, apart, with 70.93 %, the random correspondences and the tie");
+        expect($$(".pr-box.pr-ev", sec4).some((b) => b.textContent.includes(prPct(S.acc[0])) && b.textContent.includes(sgnL(S.primary_contrast_pp, 2))), "selection: headline with 70.04 % and the inconclusive GA − D250");
+        click($('[data-pr-mode="tech"]'), "technical mode"); expect($(".pr-sel-how", sec4).open, "selection: «how» opens in technical mode");
+        click($('[data-pr-mode="quick"]'), "2-minute mode"); expect(!$(".pr-sel-how", sec4).open, "selection: «how» folded in the 2-minute mode");
+        expect($$(".pr-sel-row", fig).every((g) => g.getAttribute("tabindex") === "0"), "selection: every row takes the focus");
+        overview(); flush();
+        counts2.pressing_selection = 1;
+      }
+      counts2.pressing_results = 1;
     }
     for (const m of D.media || []) for (const tg of m.targets) {
       if (tg.startsWith("elem:")) openElem(tg.slice(5), false); else selectStep(tg);
@@ -6442,6 +7061,14 @@
       }
       if (BL) { openView("baseline"); flush(); $$("#rep-view details").forEach((d) => { d.open = true; }); i18nFlush(); left += check($("#rep-view"), `${L}: baseline`); overflow(`${L}: baseline`); overview(); flush(); }
       if (CP) { openView("campaigns"); flush(); i18nFlush(); left += check($("#rep-view"), `${L}: campaigns`); overflow(`${L}: campaigns`); overview(); flush(); }
+      if (PR) { // CHG-0047: the Pressing results view in every language, with no internal identifier (DEC-0118 D3)
+        openView(PR_VIEW); flush(); $$("#rep-view details").forEach((d) => { d.open = true; }); i18nFlush(); left += check($("#rep-view"), `${L}: pressing results`); overflow(`${L}: pressing results`);
+        const tw = document.createTreeWalker($("#rep-view"), NodeFilter.SHOW_TEXT), parts = []; for (let n = tw.nextNode(); n; n = tw.nextNode()) parts.push(n.data);
+        const txt = parts.join(" ") + " " + $$("#rep-view [aria-label], #rep-view [title]").map((e) => `${e.getAttribute("aria-label") || ""} ${e.getAttribute("title") || ""}`).join(" ");
+        const ids = txt.match(/\b(RUN|DEC|CHG|EXP|INC|CLAIM|TOOL)-\d{4}\b|\bF5\.\d+|\b[0-9a-f]{7,40}\b/g);
+        expect(!ids, `${L}: pressing results shows internal identifiers: ${(ids || []).slice(0, 5).join(", ")}`);
+        overview(); flush();
+      }
       if (DS && SY) { // CHG-0032: every page of Synth-E2E, both cases
         for (const sc of ["signal", "null"]) for (const pg of SY_PAGES) {
           setDs("synth"); state.sc = sc; syGo(pg); flush(); $$("#ds-view details").forEach((d) => { d.open = true; }); i18nFlush();
