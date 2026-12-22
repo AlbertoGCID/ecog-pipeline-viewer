@@ -1786,3 +1786,57 @@ tr.is-clickable:is(:hover, :focus-visible) > td:last-child::after { color: var(-
   .pr-go[aria-current="true"], .pr-scrub-node[aria-current="true"], .pr-step[aria-current="true"] .pr-step-n { outline: 2px solid Highlight; }
   .pr-el-dot, .pr-s7-fill, .pr-g-acc { forced-color-adjust: none; }
 }
+/* section 7, the 29-contact map (value as text and colour on a fixed ±0.40 scale) */
+.lg-key.ring { width: 10px; height: 10px; border-radius: 50%; background: none; border: 2px solid var(--c); }
+.lg-key.none { display: none; }
+.lg-key.xring { width: 10px; height: 10px; border-radius: 50%; background: none; border: 1.5px dashed var(--c); }
+.pr-seg-l { font-weight: 600; font-size: .86rem; margin-right: .2rem; }
+.pr-m29-seg { margin: .35rem 0; }
+.pr-m29-fig { margin: .4rem 0 .2rem; }
+.pr-m29-c { cursor: pointer; }
+.pr-m29-dot { stroke: var(--line); stroke-width: 1.2; }
+.pr-m29-nom .pr-m29-dot { stroke: var(--text); stroke-width: 2; }
+.pr-m29-c[aria-pressed="true"] .pr-m29-dot { stroke: var(--text); stroke-width: 3.5; }
+.pr-m29-c:focus { outline: none; }
+.pr-m29-c:focus-visible .pr-m29-dot { stroke: var(--text); stroke-width: 3.5; stroke-dasharray: 3 2; }
+.pr-m29-ring { fill: none; stroke: var(--accent); stroke-width: 2.5; }
+.pr-m29-n, .pr-m29-v { fill: var(--text); stroke: var(--surface); stroke-width: 3px; paint-order: stroke; stroke-linejoin: round; pointer-events: none; }
+.pr-m29-n { font-family: var(--sans); font-weight: 600; }
+.pr-m29-v { font-family: var(--mono); font-weight: 700; }
+.pr-m29-first-t { fill: var(--accent); font-weight: 600; }
+.pr-m29-scale { max-width: 27rem; margin: .3rem 0 .1rem; font-size: .82rem; }
+.pr-m29-bar { display: flex; height: 12px; border: 1px solid var(--line); border-radius: 2px; overflow: hidden; }
+.pr-m29-bar span { flex: 1; }
+.pr-m29-ticks { display: flex; justify-content: space-between; font-family: var(--mono); color: var(--muted); }
+.pr-m29-cap { color: var(--muted); }
+.pr-m29-panel { border: 1px solid var(--line); border-left: 3px solid var(--accent); border-radius: 3px; padding: .5rem .75rem; margin: .5rem 0 1rem; background: var(--surface); overflow-x: auto; }
+.pr-m29-p-t { margin: 0 0 .35rem; font: 600 .95rem var(--sans); }
+.pr-m29-hint { margin: 0; color: var(--muted); }
+.pr-s7-not { font-size: .92rem; }
+.pr-present:not(.pr-printing) .pr-tech-only { display: none; }
+@media print { .pr-m29-seg, .pr-m29-hint { display: none !important; } .pr-m29-dot { print-color-adjust: exact; -webkit-print-color-adjust: exact; } }
+@media (forced-colors: active) { .pr-m29-dot { fill: Canvas !important; stroke: CanvasText; } .pr-m29-n, .pr-m29-v { fill: CanvasText; stroke: none; } .pr-m29-c[aria-pressed="true"] .pr-m29-dot { stroke: Highlight; } }
+/* quick overview at the top of section 1 */
+.pr-ov { border: 1px solid var(--line); border-top: 3px solid var(--accent); border-radius: 4px; background: var(--surface-2); padding: .55rem .85rem .35rem; margin: 0 0 1.2rem; }
+.pr-ov-t { margin: .1rem 0 .35rem; font-size: 1rem; }
+.pr-ov-list { list-style: none; margin: 0; padding: 0; counter-reset: prov; }
+.pr-ov-r { counter-increment: prov; display: grid; grid-template-columns: 1.5rem minmax(0, 1fr) auto; gap: .2rem .6rem; align-items: start; padding: .4rem 0; border-top: 1px solid var(--line); }
+.pr-ov-r:first-child { border-top: 0; }
+.pr-ov-r::before { content: counter(prov); font-weight: 700; color: var(--muted); font-variant-numeric: tabular-nums; padding-top: .05rem; }
+.pr-ov-what { display: block; line-height: 1.35; }
+.pr-ov-why { margin: .15rem 0 0; color: var(--muted); font-size: .9rem; line-height: 1.4; }
+.pr-ov-gos { display: flex; flex-wrap: wrap; gap: .3rem; justify-content: flex-end; }
+.pr-ov-go { white-space: nowrap; }
+.pr-sec > .sec-head { scroll-margin-top: calc(var(--head-h, 0px) + var(--nav-h, 0px) + 4rem); }
+@media (max-width: 560px) {
+  .pr-ov { padding: .5rem .6rem .3rem; }
+  .pr-ov-r { grid-template-columns: 1.2rem minmax(0, 1fr); }
+  .pr-ov-gos { grid-column: 2; justify-content: flex-start; }
+}
+@media print {
+  .pr-ov { background: #fff; border-color: #000; break-inside: avoid; }
+  .pr-ov-gos { display: none; }
+}
+@media (forced-colors: active) {
+  .pr-ov { border-color: CanvasText; }
+}

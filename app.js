@@ -3677,7 +3677,34 @@
   }
   function prSec(n, kids) {
     return add(h("section", { class: "pr-sec", id: `pr-b${n}`, tabindex: "-1", "data-pr-sec": String(n), translate: "no" }),
+      n === 1 ? prOverview() : null,
       add(h("div", { class: "sec-head" }), tn("h3", {}, `${n} · ${T(`pr_s${n}_t`)}`), helpBtn(`pr_s${n}`)), kids);
+  }
+  // the quick overview at the top of section 1: what was tested, why it was set aside, and a link to each section
+  const PR_OV = [[1, 2], [3], [4], [5], [7], [6, 8, 9]];
+  function prOvGo(n) { // the same as the numbered bar, then a smooth scroll to the section's heading
+    prGo(n);
+    const hd = $(`#pr-b${n} > .sec-head`);
+    if (hd && hd.scrollIntoView && !window.__selftest) hd.scrollIntoView({ block: "start", behavior: prRM() ? "auto" : "smooth" });
+  }
+  function prOverview() {
+    const Hh = PR.historical, Dd = PR.design, Pp = PR.prep, P = PR.pooled, Sl = PR.selection, Cv = PR.coverage, A = PR.audit, Ct = PR.contacts, Dt = PR.detect;
+    if (!Hh || !Pp || !Sl || !Cv || !A || !Ct || !Dt) return null;
+    const sAcc = Sl.acc.slice(1), i0 = Cv.headline;
+    const txt = [
+      [T("pr_ov_1_what", prPct(Hh.acc[0]), prPct(Hh.acc[Hh.acc.length - 1])), [T("pr_ov_1_why", intL(Hh.trials), intL(Dd.trials))]],
+      [T("pr_ov_2_what", prPct(Pp.acc[0])), [T("pr_ov_2_why", prPct(Pp.acc[3]), prPct(Pp.mixing))]],
+      [T("pr_ov_3_what", prPct(P.P22, 1), prPct(P.S), prPct(P.D)), [T("pr_ov_3_why", intL(P.D_hits), intL(Dd.test_trials))]],
+      [T("pr_ov_4_what", prPct(Math.min(...sAcc)), prPct(Math.max(...sAcc))), [T("pr_ov_4_why", prPct(Sl.retro_ba_acc), Sl.retro_ba_pairs)]],
+      [T("pr_ov_5_what", Ct.order.length, Ct.consistent, Ct.tests), [T("pr_ov_5_why", numL(Dt.budget_per_min, 1)), tn("span", { class: "pr-tech-only pr-ov-p" }, ` ${T("pr_ov_5_p", numL(Ct.holm_min, 2))}`)]],
+      [T("pr_ov_6_what"), [T("pr_ov_6_why", prPct(Cv.acc[i0]), prPct(Cv.coverage[i0], 1), intL(A.annotated), intL(A.physical))]],
+    ];
+    const go = (n) => { const b = btn("", () => prOvGo(n), "btn btn-small pr-ov-go", { "data-pr-ov-go": String(n), title: T(`pr_s${n}_t`), "aria-label": T("pr_ov_go_aria", n, T(`pr_s${n}_t`)) }); b.textContent = T("pr_ov_go", n); return b; };
+    return add(h("aside", { class: "pr-ov", "aria-labelledby": "pr-ov-t", translate: "no" }),
+      tn("h3", { class: "pr-ov-t", id: "pr-ov-t" }, T("pr_ov_t")),
+      add(h("ol", { class: "pr-ov-list" }), txt.map(([what, why], i) => add(h("li", { class: "pr-ov-r", "data-pr-ov": String(i + 1) }),
+        add(h("div", { class: "pr-ov-tx" }), tn("b", { class: "pr-ov-what" }, what), add(h("p", { class: "pr-ov-why" }), why.map((x) => (typeof x === "string" ? document.createTextNode(x) : x)))),
+        add(h("div", { class: "pr-ov-gos" }), PR_OV[i].map(go))))));
   }
 
   // ---- CHG-0047's charts, reused by the nine sections (CHG-0051)
@@ -4700,22 +4727,100 @@
     ];
   }
 
-  function prS7() { // continuous detection from one contact (CH17): an illustration, the result, and the 29-contact map
-    const Dt = PR.detect;
+  function prS7() { // continuous detection, contact by contact: illustration, result, map, CH17, table
+    const Dt = PR.detect, Ct = PR.contacts;
     if (!Dt) return [];
     const rows = Dt.variants.map((v, i) => ({ attrs: { "data-det": v }, cells: [T(`pr_det_${v}`), prPct(100 * Dt.sens[i]), Dt.sens[i] > 0 ? `${sgnL(100 * Dt.excess[i], 2)} [${sgnL(100 * Dt.excess_lo[i], 2)}; ${sgnL(100 * Dt.excess_hi[i], 2)}]` : "—", `${Dt.blocks_positive[i]}/${Dt.blocks}`, T("pr_det_inc")] }));
+    const ch17 = [tn("h4", { class: "pr-h4" }, T("pr_s7_ch17_t")),
+      prBox("ev", [tn("b", { class: "pr-box-t" }, T("pr_s7_head")), prP(T("pr_s7_ev", numL(Dt.budget_per_min, 1), Dt.rearm_ms, Dt.tolerance_ms, Dt.eval_sessions, intL(Dt.left_contacts_eval))),
+        prP(T("pr_s7_sel", numL(Dt.S_abs_max, 3)))]),
+      tTable([T("pr_det_h_m"), T("pr_det_h_sens"), T("pr_det_h_ex"), T("pr_det_h_blk"), T("pr_det_h_read")], rows, "pr-table pr-det-table")];
+    if (!Ct) return [prP(T("pr_s7_lead")), prDetector(), ...ch17];
     return [
       prP(T("pr_s7_lead")),
       prDetector(),
-      prBox("ev", [tn("b", { class: "pr-box-t" }, T("pr_s7_head")), prP(T("pr_s7_ev", numL(Dt.budget_per_min, 1), Dt.rearm_ms, Dt.tolerance_ms, Dt.eval_sessions, intL(Dt.left_contacts_eval))),
-        prP(T("pr_s7_sel", numL(Dt.S_abs_max, 3)))]),
-      tTable([T("pr_det_h_m"), T("pr_det_h_sens"), T("pr_det_h_ex"), T("pr_det_h_blk"), T("pr_det_h_read")], rows, "pr-table pr-det-table"),
-      tn("h4", { class: "pr-h4" }, T("pr_map29_t")),
-      prFig((W) => prSheets(W, { aria: T("pr_map29_aria"), cls: "pr-map29", style: (e) => (e[4] !== "used" ? {} : e[0] === "CH17" ? { hi: true } : { dim: true }) })),
-      legend([[T("pr_map29_ev"), "var(--rep-2)", "dot"], [T("pr_map29_pend"), "var(--surface-3)", "dot"], [T("pr_map29_x"), "var(--muted)", "dash"]]),
-      prBox("hy", prP(T("pr_s7_pend", Dt.contacts_total - 1))),
+      prBox("ev", [tn("b", { class: "pr-box-t" }, T("pr_s7_head29")),
+        prP(T("pr_s7_ev29", numL(Dt.budget_per_min, 1), Ct.nominal_excess_n, Ct.blocks_required, Ct.blocks_total, Ct.consistent, Ct.tests, Ct.blocks_best, numL(Ct.p05_expected, 1))),
+        prP(T("pr_s7_not", prPct(PR.pooled.D)), "pr-s7-not")], "pr-s7-head"),
+      ...prMap29(),
+      ...ch17,
+      prTech([tn("h4", { class: "pr-h4" }, T("pr_m29_tech_t")), prM29Table()]),
       prBox("lim", prP(T("pr_s7_lim", Dt.sessions, numL(Dt.minutes, 1)))),
     ];
+  }
+  // ---- the 29-contact map: positions as in section 5; value as text and colour on a fixed ±0.40 scale
+  const m29Fill = (v, sc) => `color-mix(in oklab, var(${v >= 0 ? "--div-pos" : "--div-neg"}) ${Math.round(100 * Math.min(1, Math.abs(v) / sc))}%, var(--div-mid))`;
+  const m29Val = (Ct, i, j) => `${sgnL(100 * Ct.excess[i][j], 2)}${Ct.nominal_excess[i][j] ? "ⁿ" : ""}`;
+  function prMap29() {
+    const Ct = PR.contacts, st = { det: 0, sel: null };
+    const panel = add(h("div", { class: "pr-m29-panel", "aria-live": "polite", translate: "no" }), prP(T("pr_m29_hint"), "pr-m29-hint"));
+    const seg = add(h("div", { class: "pr-seg pr-m29-seg", role: "group", "aria-label": T("pr_m29_det") }), tn("span", { class: "pr-seg-l" }, T("pr_m29_det")),
+      Ct.detectors.map((m, j) => { const b = btn("", () => { st.det = j; sync(); redraw(entry); }, "btn btn-small pr-opt", { "data-m29-det": m, "aria-pressed": String(j === 0) }); b.textContent = `${m} · ${T(`pr_det_${m}`)}`; return b; }));
+    const fig = h("div", { class: "pr-fig pr-m29-fig" });
+    const pick = (c) => { st.sel = c; $$(".pr-m29 [data-el]", fig).forEach((g) => { if (g.getAttribute("role") === "button") g.setAttribute("aria-pressed", String(g.dataset.el === c)); }); prM29Panel(panel, c); };
+    const entry = mount(fig, (W) => prM29Svg(W, st, pick));
+    function sync() { $$("[data-m29-det]", seg).forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.m29Det === Ct.detectors[st.det]))); }
+    const sc = Ct.scale_pp, ticks = [-sc, -sc / 2, 0, sc / 2, sc];
+    const scale = add(h("div", { class: "pr-m29-scale", translate: "no" }), tn("div", { class: "pr-m29-scale-t" }, T("pr_m29_scale", numL(sc, 2))),
+      add(h("div", { class: "pr-m29-bar", "aria-hidden": "true" }), Array.from({ length: 17 }, (_, i) => h("span", { style: `background:${m29Fill(-sc + (i * sc) / 8, sc)}` }))),
+      add(h("div", { class: "pr-m29-ticks" }), ticks.map((v) => tn("span", {}, v ? sgnL(v, 2) : numL(0, 2)))));
+    return [tn("h4", { class: "pr-h4" }, T("pr_m29_t")), seg, fig, scale,
+      legend([[T("pr_m29_nom"), "var(--text)", "none"], [T("pr_m29_first_lg"), "var(--accent)", "ring"], [T("pr_map29_x"), "var(--muted)", "xring"]]),
+      prP(T("pr_m29_cap"), "small pr-m29-cap"), panel];
+  }
+  function prM29Svg(W, st, pick) {
+    const Ct = PR.contacts, j = st.det, m = Ct.detectors[j], geo = prGeo();
+    const w = Math.min(W, 620), mg = 12, gap = 30, panelW = (w - 2 * mg - gap) / 2, k = Math.min(11, panelW / 14.8), r = 2.3 * k, top = 30;
+    const foot = 42, H = top + r + 30.5 * k + r + foot;
+    const svg = prSvg(w, H, T("pr_m29_aria", `${m} · ${T(`pr_det_${m}`)}`), "pr-m29");
+    svg.setAttribute("role", "group"); // the contacts inside are buttons
+    const cx0 = (left) => mg + (left ? 0 : panelW + gap) + panelW / 2 - 5 * k;
+    const pos = (e) => [cx0(e[3] === "L") + Math.abs(e[1]) * k, top + r + (30.5 - e[2]) * k];
+    svg.appendChild(s("text", { x: mg + panelW / 2, y: 16, class: "pr-lbl pr-lbl-b pr-c-l", "text-anchor": "middle" }, T("pr_el_left")));
+    svg.appendChild(s("text", { x: mg + panelW + gap + panelW / 2, y: 16, class: "pr-lbl pr-lbl-b pr-c-r", "text-anchor": "middle" }, T("pr_el_right")));
+    svg.appendChild(s("line", { x1: mg + panelW + gap / 2, x2: mg + panelW + gap / 2, y1: 24, y2: H - foot, class: "pr-sep" }));
+    const fsN = Math.max(7.5, Math.min(10, 0.85 * k)), fsV = Math.max(9, Math.min(12, 1.08 * k));
+    geo.forEach((e) => {
+      const p = pos(e);
+      if (e[4] !== "used") { const rx = Math.max(5, 1.3 * k); prElec(svg, e, p, rx, { focus: true }); svg.appendChild(s("text", { x: p[0], y: p[1] - rx - 3, class: "pr-el-name pr-m29-xn", "text-anchor": "middle" }, e[0])); return; }
+      const i = Ct.order.indexOf(e[0]);
+      if (i < 0) return;
+      const v = Ct.excess[i][j], nom = !!Ct.nominal_excess[i][j], first = e[0] === Ct.first;
+      const g = s("g", { class: `pr-m29-c${nom ? " pr-m29-nom" : ""}${first ? " pr-m29-first" : ""}`, "data-el": e[0], "data-v": String(v), tabindex: "0", role: "button",
+        "aria-pressed": String(st.sel === e[0]), "aria-label": T("pr_m29_c_aria", e[0], `${sgnL(100 * v, 2)}`, nom ? T("pr_m29_c_nom") : "") });
+      if (first) g.appendChild(s("circle", { cx: p[0], cy: p[1], r: r + 3.5, class: "pr-m29-ring" }));
+      g.appendChild(s("circle", { cx: p[0], cy: p[1], r, class: "pr-m29-dot", style: `fill:${m29Fill(100 * v, Ct.scale_pp)}` }));
+      g.appendChild(s("text", { x: p[0], y: p[1] - 0.18 * r, class: "pr-m29-n", "text-anchor": "middle", style: `font-size:${fsN.toFixed(1)}px` }, e[0]));
+      g.appendChild(s("text", { x: p[0], y: p[1] + 0.48 * r, class: "pr-m29-v", "text-anchor": "middle", style: `font-size:${fsV.toFixed(1)}px` }, m29Val(Ct, i, j)));
+      const go = (ev) => { if (ev.type === "keydown") { if (ev.key !== "Enter" && ev.key !== " ") return; ev.preventDefault(); ev.stopPropagation(); } pick(e[0]); };
+      g.addEventListener("click", go);
+      g.addEventListener("keydown", go);
+      svg.appendChild(g);
+      if (first) svg.appendChild(prText(p[0] - r, p[1] + r + 15, prWrap(T("pr_m29_first"), Math.max(90, mg + 2 * panelW + gap - (p[0] - r)), 2), { class: "pr-lbl pr-cap pr-m29-first-t" }, 12));
+    });
+    return svg;
+  }
+  function prM29Panel(panel, c) {
+    const Ct = PR.contacts, i = Ct.order.indexOf(c);
+    panel.innerHTML = "";
+    if (i < 0) { add(panel, prP(T("pr_m29_hint"), "pr-m29-hint")); return; }
+    const sideT = T(Ct.sheet[i] === "L" ? "pr_el_left" : "pr_el_right");
+    const cls = (j) => [Ct.nominal_excess[i][j] ? T("pr_m29_c_nomex") : "", Ct.nominal_S[i][j] ? T("pr_m29_c_noms") : ""].filter(Boolean).join(" · ") || T("pr_m29_c_none");
+    add(panel, tn("h5", { class: "pr-m29-p-t" }, `${c} · ${sideT}${c === Ct.first ? ` · ${T("pr_m29_first_lg")}` : ""}`),
+      tTable([T("pr_det_h_m"), T("pr_m29_h_ex"), T("pr_det_h_blk"), T("pr_m29_h_S"), T("pr_m29_h_cls")],
+        Ct.detectors.map((m, j) => ({ attrs: { "data-det": m }, cells: [`${m} · ${T(`pr_det_${m}`)}`, m29Val(Ct, i, j), `${Ct.blocks[i][j]}/${Ct.blocks_total}`, `${sgnL(100 * Ct.S[i][j], 2)}${Ct.nominal_S[i][j] ? "ⁿ" : ""}`, cls(j)] })), "pr-table pr-m29-p-table"),
+      prP(T("pr_m29_p", Ct.p_min_det[i], numL(Ct.p_min[i], 4), numL(Ct.p_min_holm[i], 2)), "pr-tech-only pr-m29-p"));
+  }
+  function prM29Table() { // technical detail and print only: the 29 rows with the smallest p and its Holm value
+    const Ct = PR.contacts, D4 = Ct.detectors;
+    const head = [T("pr_m29_th_c"), T("pr_m29_th_a"), ...D4.map((m) => T("pr_m29_th_ex", m)), T("pr_m29_th_blk"), T("pr_m29_th_p"), T("pr_m29_th_S"), T("pr_m29_h_cls")];
+    const rows = Ct.order.map((c, i) => {
+      const jS = D4.findIndex((_, j) => Ct.nominal_S[i][j]), js = jS >= 0 ? jS : D4.reduce((a, _, j) => (Math.abs(Ct.S[i][j]) > Math.abs(Ct.S[i][a]) ? j : a), 0);
+      const nom = [...D4.filter((_, j) => Ct.nominal_excess[i][j]).map((m) => `${T("pr_m29_c_nomex")} ${m}`), ...D4.filter((_, j) => Ct.nominal_S[i][j]).map((m) => `${T("pr_m29_c_noms")} ${m}`)];
+      return { attrs: { "data-el": c }, cells: [c, T(Ct.sheet[i] === "L" ? "pr_el_left" : "pr_el_right"), ...D4.map((_, j) => m29Val(Ct, i, j)), `${Math.max(...Ct.blocks[i])}/${Ct.blocks_total}`,
+        `${numL(Ct.p_min[i], 4)} (${Ct.p_min_det[i]}; ${numL(Ct.p_min_holm[i], 2)})`, `${sgnL(100 * Ct.S[i][js], 2)}${Ct.nominal_S[i][js] ? "ⁿ" : ""} (${D4[js]})`, nom.join(" · ") || T("pr_m29_c_none")] };
+    });
+    return add(h("div", { class: "pr-s2-table" }), tTable(head, rows, "pr-table pr-m29-table"));
   }
   function prDetector() { // a sliding detector over a synthetic continuous trace: events, alarms, false alarms, misses
     const box = h("div", { class: "pr-det", translate: "no" }), gen = PR_GEN, st = { t: 1, playing: false, raf: 0 };
@@ -6811,8 +6916,19 @@
       expect(writeHash.last.includes("v=pressing-results") && !/(^|&)(rep|seed|ds|sb)=/.test(writeHash.last), `pressing results: the hash names no representation, seed or dataset (${writeHash.last})`);
       expect($("#rep-select").disabled && !!$("#rep-wrap .ctl-na-badge") && $("#rep-wrap").classList.contains("ctl-na"), "pressing results: the representation selector is dimmed and says it does not apply");
       const view = () => $("#rep-view");
-      expect($$("#rep-view .pr-sec").length === 9 && Array.from({ length: 9 }, (_, i) => i + 1).every((n) => { const s0 = $(`#pr-b${n}`); return s0 && $("h3", s0).textContent.startsWith(`${n} · `) && $("button.help", s0); }), "report: nine sections with their titles and help");
+      expect($$("#rep-view .pr-sec").length === 9 && Array.from({ length: 9 }, (_, i) => i + 1).every((n) => { const s0 = $(`#pr-b${n}`); return s0 && $(":scope > .sec-head h3", s0).textContent.startsWith(`${n} · `) && $("button.help", s0); }), "report: nine sections with their titles and help");
       expect($$("#rep-view [data-pr-go]").length === 9 && view().classList.contains("pr-present") && $$("#rep-view .pr-sec.pr-cur").length === 1 && $("#pr-b1").classList.contains("pr-cur"), "report: presentation mode, section 1 current, nine numbered buttons");
+      // the quick overview at the top of section 1: six rows, each with its section links
+      const ov = $("#pr-b1 > .pr-ov");
+      expect(!!ov && ov.nextElementSibling && ov.nextElementSibling.classList.contains("sec-head") && $$(".pr-ov-r", ov).length === 6 && $$(".pr-ov-r", ov).every((r) => $(".pr-ov-what", r).textContent && $(".pr-ov-why", r).textContent && $$("button[data-pr-ov-go]", r).length >= 1)
+        && $$("[data-pr-ov-go]", ov).map((b) => b.dataset.prOvGo).join() === "1,2,3,4,5,7,6,8,9", "overview: six rows above section 1's heading, each with its section buttons");
+      expect([[1, `${prPct(PR.historical.acc[0])}`], [1, prPct(PR.historical.acc[5])], [1, intL(PR.historical.trials)], [2, prPct(PR.prep.acc[0])], [2, prPct(PR.prep.acc[3])], [2, prPct(PR.prep.mixing)], [3, prPct(PR.pooled.P22, 1)], [3, prPct(PR.pooled.D)], [3, intL(PR.pooled.D_hits)],
+        [4, prPct(64.88)], [4, prPct(67.93)], [4, prPct(70.93)], [5, "29"], [5, "0/116"], [6, prPct(78.94)], [6, prPct(36.09, 1)], [6, intL(7678)]].every(([r, v]) => $(`.pr-ov-r[data-pr-ov="${r}"]`, ov).textContent.includes(v)), "overview: the figures of the linked sections");
+      expect(getComputedStyle($(".pr-ov-p", ov)).display === "none" && !/0[.,]45/.test(ov.innerText), "overview: no p-value in the presentation mode");
+      for (const n of [2, 3, 4, 5, 6, 7, 8, 9, 1]) {
+        click($(`[data-pr-ov-go="${n}"]`, $("#pr-b1 > .pr-ov")), `overview link to section ${n}`); flush();
+        expect(prCur() === n && $(`#pr-b${n}`).classList.contains("pr-cur") && $(`[data-pr-go="${n}"]`).getAttribute("aria-current") === "true" && (n === 1 ? !/(^|&)pr=/.test(writeHash.last) : new RegExp(`(^|&)pr=${n}(&|$)`).test(writeHash.last)) && document.activeElement === $(`#pr-b${n}`), `overview: its link opens section ${n} (${writeHash.last})`);
+      }
       for (const k of ["ev", "hy", "lim"]) {
         const tags = $$(`#rep-view .pr-tag.pr-${k}`);
         expect(tags.length > 0 && tags.every((t) => t.textContent === `${PR_ICON[k]}${T(t.dataset.k)}` && t.closest(`.pr-box.pr-${k}`)), `pressing results: every «${k}» label has its icon and word inside its box`);
@@ -6928,7 +7044,22 @@
       expect($('#pr-b7 [data-pr-det="play"]').getAttribute("aria-pressed") === "false" && +dbox.dataset.prDetT < 1, "section 7: «pause» freezes the partial state");
       const det = $$("#pr-b7 .pr-det-table tbody tr");
       expect(det.length === 4 && det[0].textContent.includes(prPct(100 * Dt.sens[0])) && $$("#pr-b7 .pr-det-table tbody tr").every((r) => r.textContent.includes(T("pr_det_inc"))), "section 7: four detectors, M1 0.61 %, every reading inconclusive");
-      expect(!!$('#pr-b7 .pr-map29 .pr-el-hi[data-el="CH17"]') && $$("#pr-b7 .pr-map29 .pr-el-dim").length === 28 && $$("#pr-b7 .pr-map29 .pr-el-x").length === 3, "section 7: CH17 evaluated, 28 pending, 3 discarded");
+      // the 29-contact map
+      const Ct = P.contacts, m29 = () => $$("#pr-b7 .pr-m29 .pr-m29-c"), tile = (c) => $(`#pr-b7 .pr-m29 .pr-m29-c[data-el="${c}"]`), ci = (c) => Ct.order.indexOf(c);
+      expect(!!Ct && m29().length === 29 && $$("#pr-b7 .pr-m29 .pr-el-x").length === 3 && !$("#pr-b7 .pr-el-dim") && !!$('#pr-b7 .pr-m29-first[data-el="CH17"]') && !!$("#pr-b7 .pr-m29-first-t"), "section 7: 29 contacts with values, CH17 first evaluated, 3 discarded, nothing pending");
+      expect(!!Ct && $(".pr-m29-v", tile("CH17")).textContent === sgnL(100 * Ct.excess[ci("CH17")][0], 2) && $$("#pr-b7 .pr-m29-nom").map((g) => g.dataset.el).join() === "CH02,CH05,CH18"
+        && m29().every((g) => /^[+−]\d/.test($(".pr-m29-v", g).textContent) && g.getAttribute("role") === "button" && g.getAttribute("tabindex") === "0"), "section 7: M1 by default, CH17 +0.36, CH02 / CH05 / CH18 nominal, a value and a button on every contact");
+      expect(!!Ct && m29().every((g) => Math.abs(100 * +g.dataset.v) <= Ct.scale_pp) && $("#pr-b7 .pr-m29-ticks").textContent.includes(numL(Ct.scale_pp, 2)), "section 7: the fixed ±0.40 scale");
+      click($('#pr-b7 [data-m29-det="M4"]'), "map: detector M4"); flush();
+      expect(!!Ct && $$("#pr-b7 .pr-m29-nom").length === 1 && $(".pr-m29-v", tile("CH29")).textContent === `${sgnL(100 * Ct.excess[ci("CH29")][3], 2)}ⁿ` && $('#pr-b7 [data-m29-det="M4"]').getAttribute("aria-pressed") === "true", "section 7: M4 marks CH29 nominal");
+      tile("CH29").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); flush();
+      const pan = $("#pr-b7 .pr-m29-panel"), pl = () => $(".pr-m29-p", pan);
+      expect(pan.textContent.includes("CH29") && $$("tbody tr", pan).length === 4 && tile("CH29").getAttribute("aria-pressed") === "true", "section 7: Enter opens a contact's four detectors");
+      expect(!!pl() && pl().textContent.includes(numL(Ct.p_min[ci("CH29")], 4)) && getComputedStyle(pl()).display === "none", "section 7: no p-value in the presentation mode");
+      click($('[data-pr-mode="tech"]'), "technical detail"); flush();
+      expect(!!pl() && getComputedStyle(pl()).display !== "none" && $$("#pr-b7 .pr-m29-table tbody tr").length === 29 && $('#pr-b7 .pr-m29-table tr[data-el="CH29"]').textContent.includes(numL(Ct.p_min_holm[ci("CH29")], 2)), "section 7: p-values and the 29-row table in the technical detail");
+      click($('[data-pr-mode="present"]'), "presentation mode"); click($('#pr-b7 [data-m29-det="M1"]'), "map: detector M1"); flush();
+      expect($("#pr-b7 .pr-s7-head").textContent.includes(prPct(P.pooled.D)) && $("#pr-b7 .pr-s7-head").textContent.includes(`${Ct.blocks_required}`), "section 7: the headline and what it does not show (70.04 %)");
       // section 8: the counts
       openPr(8); flush();
       const t8 = $("#pr-b8").textContent;
